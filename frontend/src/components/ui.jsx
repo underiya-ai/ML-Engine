@@ -43,7 +43,7 @@ export function Badge({ children, tone = "neutral" }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
 
-// Status hamesha icon + label ke saath, sirf color se nahi
+// Status always comes with an icon and a label, never color alone
 const LEVEL_ICON = { critical: "✖", warning: "▲", info: "ℹ", good: "✔" };
 
 export function Level({ level }) {

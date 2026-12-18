@@ -1,4 +1,4 @@
-"""RBAC: role -> permissions. Ek hi jagah, taaki baad me badalna aasaan ho."""
+"""RBAC: role -> permissions, kept in one place so it is easy to change later."""
 
 _VIEWER = {"workspace:read", "project:read", "dataset:read", "workflow:read", "member:read"}
 _MEMBER = _VIEWER | {"dataset:write", "workflow:write", "workflow:approve"}

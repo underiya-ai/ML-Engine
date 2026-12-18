@@ -1,6 +1,6 @@
 import uuid
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import FileResponse
@@ -10,6 +10,8 @@ from app.core.errors import NotFound
 from app.repositories.tenant import DatasetRepository, TenantContext, WorkflowRepository
 from app.schemas.common import Page
 from app.schemas.datasets import ResumeWorkflowRequest, StartWorkflowRequest, WorkflowListItem
+from app.services import datasets as dataset_service
+from app.services import versions
 from app.services import workflows as workflow_service
 
 
@@ -29,12 +31,13 @@ def _workflow(db, ctx, workflow_id: uuid.UUID):
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def start_workflow(body: StartWorkflowRequest, request: Request, ctx: Writer, db: DbSession):
-    """Profile → Summary → Column roles, phir approval pe rukta hai."""
+    """Profile → Summary → Column roles, then pauses for approval. version None -> latest."""
     dataset = DatasetRepository(db, ctx).get_in_workspace(body.dataset_id)
     if dataset is None:
         raise NotFound("Dataset")
-    workflow = workflow_service.start(db, ctx, dataset, client_ip(request))
-    return workflow_service.snapshot(workflow)
+    version = dataset_service.get_version(db, ctx, dataset, body.version)
+    workflow = workflow_service.start(db, ctx, dataset, version, client_ip(request))
+    return workflow_service.snapshot(db, workflow)
 
 
 @router.get("", response_model=Page[WorkflowListItem])
@@ -49,24 +52,34 @@ def list_workflows(
 
 @router.get("/{workflow_id}")
 def get_workflow(workflow_id: uuid.UUID, ctx: Reader, db: DbSession):
-    return workflow_service.snapshot(_workflow(db, ctx, workflow_id))
+    return workflow_service.snapshot(db, _workflow(db, ctx, workflow_id))
 
 
 @router.post("/{workflow_id}/resume")
 def resume_workflow(
     workflow_id: uuid.UUID, body: ResumeWorkflowRequest, request: Request, ctx: Approver, db: DbSession
 ):
-    """User ki column approval ke saath: Cleaning → Encoding → Scaling."""
+    """Continues with the user's column approval: Cleaning → Encoding → Scaling."""
     workflow = workflow_service.resume(
         db, ctx, _workflow(db, ctx, workflow_id), body.selected_columns_to_remove, client_ip(request)
     )
-    return workflow_service.snapshot(workflow)
+    return workflow_service.snapshot(db, workflow)
 
 
 @router.get("/{workflow_id}/artifacts/{stage}")
-def download_artifact(workflow_id: uuid.UUID, stage: str, ctx: Reader, db: DbSession):
-    """stage = cleaned | encoded | scaled"""
-    path = workflow_service.artifact_path(_workflow(db, ctx, workflow_id), stage)
-    if not path or not Path(path).exists():
-        raise NotFound("Artifact")
-    return FileResponse(path, media_type="text/csv", filename=f"{stage}.csv")
+def download_artifact(workflow_id: uuid.UUID, stage: str, ctx: Reader, db: DbSession,
+                      format: Literal["csv", "parquet"] = "csv"):
+    """stage = cleaned | encoded | scaled. Each stage is a dataset version (downloaded as CSV by default)."""
+    workflow = _workflow(db, ctx, workflow_id)
+    version = workflow_service.artifact_version(db, workflow, stage)
+
+    if version is None:  # Phase 1 workflow: legacy CSV file
+        path = workflow_service.legacy_artifact_path(workflow, stage)
+        if not path or not Path(path).exists():
+            raise NotFound("Artifact")
+        return FileResponse(path, media_type="text/csv", filename=f"{stage}.csv")
+
+    dataset = DatasetRepository(db, ctx).get_in_workspace(workflow.dataset_id)
+    path = versions.export_path(dataset, version, format)
+    return FileResponse(path, media_type="text/csv" if format == "csv" else "application/vnd.apache.parquet",
+                        filename=f"{stage}.{format}")

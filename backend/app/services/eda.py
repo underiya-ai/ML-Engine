@@ -1,88 +1,25 @@
 """
 Automatic EDA (Exploratory Data Analysis) service.
 
-- Koi LLM call nahi -> fast aur free.
-- Pipeline se bilkul alag: user sirf EDA / data insights dekhna chahe to yahi chalega.
-- Output pure JSON hai jise React frontend charts me dikhata hai.
+- No LLM calls -> fast and free.
+- Fully separate from the pipeline: used when someone only wants EDA / data insights.
+- Output is plain JSON that the React frontend renders as charts.
 """
 
-import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from app.core.json_utils import to_jsonable
+from app.services.analysis.stats import detect_kind, iqr_bounds
+from app.services.tabular_io import read_table
 
 
-MAX_ROWS_FOR_CHARTS = 100_000   # isse bade dataset me charts ke liye sample lete hain
+MAX_ROWS_FOR_CHARTS = 100_000   # larger datasets are sampled for charts
 HISTOGRAM_BINS = 20
 TOP_CATEGORIES = 10
 MAX_CORRELATION_COLUMNS = 25
-
-
-# ---------------------------------------------------------------------------
-# Column type detection
-# ---------------------------------------------------------------------------
-
-def _looks_like_datetime(series: pd.Series) -> bool:
-
-    sample = series.dropna().astype(str).head(200)
-
-    if sample.empty:
-        return False
-
-    # Sirf numbers wale strings ko date mat samjho
-    if sample.str.fullmatch(r"-?\d+(\.\d+)?").mean() > 0.8:
-        return False
-
-    parsed = pd.to_datetime(sample, errors="coerce", format="mixed")
-    return parsed.notna().mean() >= 0.9
-
-
-ID_NAME_PATTERN = re.compile(r"(^id$|[ _]id$|^id[ _]|uuid|hash|guid)", re.IGNORECASE)
-
-
-def detect_kind(series: pd.Series, rows: int) -> str:
-    """numeric | categorical | datetime | boolean | text | identifier | constant"""
-
-    non_null = series.dropna()
-    unique = non_null.nunique()
-    unique_ratio = unique / max(len(non_null), 1)
-
-    # Naam se ID pehchano (Order ID, user_id, Transaction Hash...)
-    if ID_NAME_PATTERN.search(str(series.name)) and unique_ratio > 0.5:
-        return "identifier"
-
-    if unique <= 1:
-        return "constant"
-
-    if pd.api.types.is_bool_dtype(series) or unique == 2:
-        return "boolean"
-
-    if pd.api.types.is_datetime64_any_dtype(series):
-        return "datetime"
-
-    if pd.api.types.is_numeric_dtype(series):
-        # Integer column jisme har value unique ho -> ID jaisa
-        if pd.api.types.is_integer_dtype(series) and unique == rows and rows > 50:
-            return "identifier"
-        return "numeric"
-
-    if _looks_like_datetime(series):
-        return "datetime"
-
-    as_text = non_null.astype(str)
-    avg_length = as_text.str.len().mean()
-    has_spaces = as_text.str.contains(" ").mean() > 0.5
-
-    if unique_ratio > 0.95 and rows > 50:
-        return "text" if avg_length > 30 and has_spaces else "identifier"
-
-    if avg_length > 50 and unique_ratio > 0.5:
-        return "text"
-
-    return "categorical"
 
 
 # ---------------------------------------------------------------------------
@@ -97,9 +34,7 @@ def _numeric_analysis(series: pd.Series) -> dict:
         return {}
 
     q1, q3 = values.quantile(0.25), values.quantile(0.75)
-    iqr = q3 - q1
-    lower, upper = q1 - 1.5 * iqr, q3 + 1.5 * iqr
-    outliers = int(((values < lower) | (values > upper)).sum()) if iqr > 0 else 0
+    lower, upper, outliers = iqr_bounds(values)
 
     counts, edges = np.histogram(values, bins=HISTOGRAM_BINS)
     histogram = [
@@ -211,7 +146,7 @@ def _correlation(df: pd.DataFrame, numeric_columns: list[str]) -> dict:
     if len(numeric_columns) < 2:
         return {"columns": [], "matrix": [], "top_pairs": []}
 
-    # Bahut columns ho to sabse zyada variance wale le lo (heatmap readable rahe)
+    # With many columns, keep the highest-variance ones (keeps the heatmap readable)
     columns = numeric_columns
     if len(columns) > MAX_CORRELATION_COLUMNS:
         columns = (
@@ -258,7 +193,7 @@ def _target_analysis(df: pd.DataFrame, target: str, columns: list[dict]) -> dict
         ]
         result["imbalance_ratio"] = round(counts.iloc[0] / max(counts.iloc[-1], 1), 2)
 
-    # Numeric features ka target se relation
+    # Relation of numeric features to the target
     numeric_features = [c for c, k in kinds.items() if k == "numeric" and c != target]
     target_numeric = (
         series.astype("category").cat.codes.where(series.notna())
@@ -279,7 +214,7 @@ def _target_analysis(df: pd.DataFrame, target: str, columns: list[dict]) -> dict
 
 
 # ---------------------------------------------------------------------------
-# Rule-based insights (bina LLM)
+# Rule-based insights (no LLM)
 # ---------------------------------------------------------------------------
 
 def _insights(overview: dict, columns: list[dict], correlation: dict, target: dict | None) -> list[dict]:
@@ -348,10 +283,12 @@ def _insights(overview: dict, columns: list[dict], correlation: dict, target: di
 # Main entry
 # ---------------------------------------------------------------------------
 
-def run_eda(file_path: str, target: str | None = None) -> dict:
-
+def run_eda(file_path: str, target: str | None = None, encoding: str | None = None) -> dict:
     file_path = Path(file_path)
-    df = pd.read_csv(file_path)
+    return run_eda_df(read_table(file_path, encoding=encoding), file_path.name, target)
+
+
+def run_eda_df(df: pd.DataFrame, dataset_name: str, target: str | None = None) -> dict:
 
     rows, cols = df.shape
     sampled = rows > MAX_ROWS_FOR_CHARTS
@@ -362,7 +299,7 @@ def run_eda(file_path: str, target: str | None = None) -> dict:
 
     columns = [_analyze_column(name, analysis_df[name], len(analysis_df)) for name in df.columns]
 
-    # Missing/unique counts full data pe (sample pe nahi)
+    # Missing/unique counts use the full data (not the sample)
     for c in columns:
         c["missing"] = int(df[c["name"]].isna().sum())
         c["missing_percentage"] = round(c["missing"] / rows * 100, 2) if rows else 0
@@ -370,7 +307,7 @@ def run_eda(file_path: str, target: str | None = None) -> dict:
     kind_counts = pd.Series([c["kind"] for c in columns]).value_counts().to_dict()
 
     overview = {
-        "dataset_name": file_path.name,
+        "dataset_name": dataset_name,
         "rows": rows,
         "columns": cols,
         "memory_mb": round(df.memory_usage(deep=True).sum() / 1024 ** 2, 2),

@@ -1,4 +1,4 @@
-"""Ek jaisa error format: {"error": {"code", "message", "request_id"}}"""
+"""One error format everywhere: {"error": {"code", "message", "request_id"}}"""
 
 import logging
 
@@ -37,8 +37,8 @@ class Unauthorized(AppError):
 
 
 class Conflict(AppError):
-    def __init__(self, message: str):
-        super().__init__(409, "conflict", message)
+    def __init__(self, message: str, code: str = "conflict"):
+        super().__init__(409, code, message)
 
 
 class BadRequest(AppError):

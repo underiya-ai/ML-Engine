@@ -3,20 +3,22 @@ import { NavLink, Navigate, Outlet, Route, Routes, useLocation } from "react-rou
 import { useQueryClient } from "@tanstack/react-query";
 import { bootstrapSession, logout } from "./auth";
 import { api } from "./api";
-import { useActiveMembership, useCan, useDatasets, useWorkspaces } from "./hooks";
+import { useActiveMembership, useCan, useDatasets, useVersions, useWorkspaces } from "./hooks";
 import { useAppStore, useAuthStore } from "./store";
 import { Loader } from "./components/ui";
 import { Login, Register } from "./pages/Auth";
 import Datasets from "./pages/Datasets";
 import EDA from "./pages/EDA";
+import Quality from "./pages/Quality";
 import Insights from "./pages/Insights";
 import ProfileReport from "./pages/ProfileReport";
 import Pipeline from "./pages/Pipeline";
 
-// Har feature ka apna alag section
+// Every feature has its own section
 const SECTIONS = [
-  { to: "/datasets", label: "Datasets", hint: "Upload & preview" },
+  { to: "/datasets", label: "Datasets", hint: "Upload, versions & preview" },
   { to: "/eda", label: "Automatic EDA", hint: "Charts & stats, no AI" },
+  { to: "/quality", label: "Data Quality", hint: "Issues, fixes & score" },
   { to: "/insights", label: "AI Insights", hint: "Summary Agent" },
   { to: "/report", label: "Profile Report", hint: "YData profiling" },
   { to: "/pipeline", label: "ML Pipeline", hint: "Clean → Encode → Scale" },
@@ -49,6 +51,7 @@ export default function App() {
           <Route path="/" element={<Navigate to="/datasets" replace />} />
           <Route path="/datasets" element={<Datasets />} />
           <Route path="/eda" element={<EDA />} />
+          <Route path="/quality" element={<Quality />} />
           <Route path="/insights" element={<Insights />} />
           <Route path="/report" element={<ProfileReport />} />
           <Route path="/pipeline" element={<Pipeline />} />
@@ -75,6 +78,7 @@ function Layout() {
   const setWorkspace = useAppStore((s) => s.setWorkspace);
   const { workspaces, workspaceId } = useWorkspaces();
   const { datasets, selected, setSelected } = useDatasets();
+  const { versions, number, followsLatest, setVersion } = useVersions(selected);
   const canManageWorkspaces = useCan("workspace:write");
   const [creating, setCreating] = useState(false);
 
@@ -146,6 +150,23 @@ function Layout() {
             ))}
           </select>
         </label>
+
+        {selected && versions.length > 0 && (
+          <label className="field dark">
+            <span>Version</span>
+            <select
+              value={followsLatest ? "" : number}
+              onChange={(e) => setVersion(e.target.value ? Number(e.target.value) : null)}
+            >
+              <option value="">Latest (v{selected.latest_version})</option>
+              {[...versions].reverse().map((v) => (
+                <option key={v.version} value={v.version}>
+                  v{v.version} · {v.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <nav className="flex flex-col gap-0.5">
           {SECTIONS.map((s) => (

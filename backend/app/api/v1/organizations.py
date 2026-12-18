@@ -26,7 +26,7 @@ def list_organizations(user: CurrentUser, db: DbSession):
 
 
 def _members_ctx(org_id: uuid.UUID, ctx: TenantContext) -> TenantContext:
-    # URL wali organization aur header wali active organization same honi chahiye
+    # The organization in the URL must match the active organization from the header
     if org_id != ctx.organization_id:
         raise NotFound("Organization")
     return ctx
@@ -55,7 +55,7 @@ def add_member(
     ctx: Annotated[TenantContext, Depends(require("member:manage"))],
     db: DbSession,
 ):
-    """Abhi sirf pehle se registered user ko add kar sakte hain (email invites baad me)."""
+    """For now only already-registered users can be added (email invites come later)."""
     _members_ctx(org_id, ctx)
 
     user = db.scalar(select(User).where(User.email == body.email.lower()))
@@ -108,7 +108,7 @@ def update_member(
     _members_ctx(org_id, ctx)
     member = _get_member(db, org_id, user_id)
 
-    # Owner role sirf owner de / le sakta hai
+    # Only an owner can grant or remove the owner role
     if "owner" in (body.role, member.role) and ctx.role != "owner":
         raise Forbidden("Only an owner can change owner roles")
     if member.role == "owner" and body.role != "owner" and _owner_count(db, org_id) <= 1:

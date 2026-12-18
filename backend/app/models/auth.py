@@ -8,7 +8,7 @@ from app.db.base import Base, IdMixin, TimestampMixin
 
 
 class RefreshToken(IdMixin, TimestampMixin, Base):
-    """DB me sirf hash; family_id se reuse detection (rotation chain)."""
+    """Only the hash is stored; family_id links a rotation chain for reuse detection."""
 
     __tablename__ = "refresh_tokens"
 

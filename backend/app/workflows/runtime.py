@@ -1,8 +1,8 @@
 """
-Graph + Postgres checkpointer ka lifecycle.
+Lifecycle of the graph and its Postgres checkpointer.
 
-Sync PostgresSaver use karte hain (async nahi): psycopg async Windows ke
-ProactorEventLoop pe nahi chalta. Graph threadpool me graph.invoke() se chalta hai.
+Uses the sync PostgresSaver (not async): psycopg async does not work on Windows'
+ProactorEventLoop. The graph runs in the threadpool via graph.invoke().
 """
 
 import threading
@@ -44,7 +44,7 @@ def get_graph():
 
 
 def shutdown() -> None:
-    """App band hone pe (ya tests me 'restart' simulate karne ke liye)."""
+    """On app shutdown (and in tests, to simulate a restart)."""
     global _pool, _graph
     with _lock:
         if _pool is not None:

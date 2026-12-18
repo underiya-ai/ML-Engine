@@ -9,7 +9,8 @@ def cleaning_executor(state: MLState) -> dict:
         file_path=state["file_path"],
         cleaning_plan=state["cleaning_plan"],
         column_identifier=state["column_identifier_state"],
-        output_dir=state["output_dir"]
+        output_dir=state["output_dir"],
+        encoding=state.get("file_encoding")
     )
 
     return {

@@ -13,7 +13,7 @@ import {
 } from "recharts";
 import { fmt } from "./ui";
 
-// Single-series charts: ek hi blue; heatmap: blue <-> gray <-> red (diverging)
+// Single-series charts use one blue; the heatmap is blue <-> gray <-> red (diverging)
 const SERIES = "#257de0";
 const GRID = "#e7e7e7";
 const AXIS = "#c2c2c2";

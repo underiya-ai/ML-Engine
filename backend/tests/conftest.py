@@ -1,7 +1,7 @@
 """
 Test setup.
-- Alag test database (TEST_DATABASE_URL), har session me schema reset + Alembic migrations.
-- LLM planner nodes ki jagah deterministic fakes (koi API call / cost nahi).
+- A separate test database (TEST_DATABASE_URL): schema reset + Alembic migrations once per session.
+- Deterministic fakes replace the LLM planner nodes (no API calls, no cost).
 """
 
 import io
@@ -112,7 +112,7 @@ def fake_llm(monkeypatch):
     monkeypatch.setattr(graph_module, "scaled_plan_node", fake_scaling_plan)
     monkeypatch.setattr(summary_module, "summary_agent", fake_summary)
 
-    runtime.shutdown()  # graph fakes ke saath dobara bane
+    runtime.shutdown()  # rebuild the graph with the fakes
     yield
     runtime.shutdown()
 

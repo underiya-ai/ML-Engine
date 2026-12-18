@@ -23,10 +23,10 @@ def _set_refresh_cookie(response: Response, token: str) -> None:
         REFRESH_COOKIE,
         token,
         max_age=settings.refresh_token_days * 24 * 3600,
-        httponly=True,              # JavaScript nahi padh sakti
+        httponly=True,              # not readable from JavaScript
         secure=settings.cookie_secure,
         samesite="strict",
-        path=COOKIE_PATH,           # sirf auth endpoints pe bheji jaati hai
+        path=COOKIE_PATH,           # only sent to the auth endpoints
     )
 
 

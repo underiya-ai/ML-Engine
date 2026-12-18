@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, pool
 
 from app.core.config import get_settings
 from app.db.base import Base
-import app.models  # noqa: F401  (saare models register)
+import app.models  # noqa: F401  (registers every model)
 
 
 config = context.config
@@ -14,7 +14,7 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
-# LangGraph checkpointer ki tables Alembic manage nahi karta
+# Alembic does not manage the LangGraph checkpointer tables
 CHECKPOINT_TABLES = {"checkpoints", "checkpoint_blobs", "checkpoint_writes", "checkpoint_migrations"}
 
 

@@ -9,7 +9,7 @@ export function useActiveMembership() {
   return memberships.find((m) => m.organization_id === organizationId) || memberships[0] || null;
 }
 
-// RBAC: UI me button chhupane / disable karne ke liye (asli check backend karta hai)
+// RBAC: used to hide / disable buttons in the UI (the backend does the real check)
 export function useCan(permission) {
   const membership = useActiveMembership();
   return !!membership?.permissions.includes(permission);
@@ -29,7 +29,7 @@ export function useWorkspaces() {
 
   useEffect(() => {
     if (workspaces.length && !workspaces.some((w) => w.id === workspaceId)) {
-      setWorkspace(workspaces[workspaces.length - 1].id); // sabse purana = Default
+      setWorkspace(workspaces[workspaces.length - 1].id); // the oldest one is Default
     }
   }, [workspaces, workspaceId, setWorkspace]);
 
@@ -58,3 +58,33 @@ export function useDatasets() {
   const selected = datasets.find((d) => d.id === selectedId) || null;
   return { ...query, datasets, selected, setSelected };
 }
+
+// Versions of the active dataset and the one the user picked (null = always the latest)
+export function useVersions(dataset) {
+  const chosen = useAppStore((s) => (dataset ? s.versionByDataset[dataset.id] : null));
+  const setVersion = useAppStore((s) => s.setVersion);
+
+  const query = useQuery({
+    queryKey: ["versions", dataset?.id, dataset?.latest_version],
+    queryFn: () => api.versions(dataset.id),
+    enabled: !!dataset,
+  });
+  const versions = query.data ?? [];
+  const exists = versions.some((v) => v.version === chosen);
+  const number = chosen && exists ? chosen : dataset?.latest_version ?? null;
+  const current = versions.find((v) => v.version === number) || null;
+
+  return {
+    ...query,
+    versions,
+    number,
+    current,
+    followsLatest: !chosen || !exists,
+    setVersion: (n) => dataset && setVersion(dataset.id, n),
+  };
+}
+
+// Saved profiles answer 409 while another request is still computing them: retry quietly
+export const retryWhileComputing = (count, error) =>
+  error?.code === "profile_in_progress" ? count < 60 : count < 1;
+export const RETRY_DELAY_MS = 2000;

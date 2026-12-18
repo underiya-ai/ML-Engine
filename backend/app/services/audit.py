@@ -17,7 +17,7 @@ def record(
     details: dict | None = None,
     ip: str | None = None,
 ) -> None:
-    """Audit entry add karta hai; commit caller ke transaction ke saath hota hai."""
+    """Adds an audit entry; it is committed with the caller's transaction."""
 
     db.add(
         AuditLog(

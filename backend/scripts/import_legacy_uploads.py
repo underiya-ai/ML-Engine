@@ -1,6 +1,6 @@
 """
-Purane backend/uploads/*.csv ko kisi user ke workspace me datasets ki tarah import karo.
-Original files copy hoti hain (move nahi). Dobara chalane pe same naam wali files skip.
+Import the old backend/uploads/*.csv files as datasets into a user's workspace.
+Original files are copied (not moved). Re-running skips files with the same name.
 
     python -m scripts.import_legacy_uploads --email you@example.com
     python -m scripts.import_legacy_uploads --email you@example.com --workspace Default --source uploads
@@ -59,9 +59,11 @@ def main() -> int:
                 continue
 
             with open(path, "rb") as stream:
-                dataset = dataset_service.upload(db, ctx, filename=path.name, stream=stream, project_id=None, ip=None)
+                dataset, _, duplicate = dataset_service.upload(db, ctx, filename=path.name, stream=stream,
+                                                               project_id=None, ip=None)
             db.commit()
-            print(f"import {path.name} -> dataset {dataset.id}")
+            note = f" (same file as dataset {duplicate.dataset_id})" if duplicate else ""
+            print(f"import {path.name} -> dataset {dataset.id}{note}")
 
     return 0
 

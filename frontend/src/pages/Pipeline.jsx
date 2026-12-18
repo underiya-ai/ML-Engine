@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import { useCan, useDatasets } from "../hooks";
+import { useCan, useDatasets, useVersions } from "../hooks";
 import { useAppStore } from "../store";
 import {
   Badge,
@@ -38,13 +38,14 @@ function stepIndex(run) {
 
 export default function Pipeline() {
   const { selected } = useDatasets();
+  const { number: version } = useVersions(selected);
   const queryClient = useQueryClient();
   const canRun = useCan("workflow:write");
   const canApprove = useCan("workflow:approve");
   const workflowId = useAppStore((s) => (selected ? s.workflowByDataset[selected.id] : null));
   const setWorkflow = useAppStore((s) => s.setWorkflow);
 
-  // Workflow ab server (Postgres) me save hai: reload / restart ke baad bhi wapas milta hai
+  // Workflows are stored on the server (Postgres): they survive a reload or a server restart
   const latest = useQuery({
     queryKey: ["workflows", selected?.id],
     queryFn: () => api.listWorkflows(selected.id),
@@ -64,9 +65,14 @@ export default function Pipeline() {
     setWorkflow(selected.id, data.id);
     queryClient.setQueryData(["workflow", data.id], data);
     queryClient.invalidateQueries({ queryKey: ["workflows", selected.id] });
+    // Finished stages are new dataset versions: refresh the dataset list and version picker
+    if (data.output_versions?.length) {
+      queryClient.invalidateQueries({ queryKey: ["datasets"] });
+      queryClient.invalidateQueries({ queryKey: ["versions", selected.id] });
+    }
   };
 
-  const start = useMutation({ mutationFn: () => api.startWorkflow(selected.id), onSuccess: onRun });
+  const start = useMutation({ mutationFn: () => api.startWorkflow(selected.id, version), onSuccess: onRun });
   const resume = useMutation({
     mutationFn: (columns) => api.resumeWorkflow(activeId, columns),
     onSuccess: onRun,
@@ -89,11 +95,11 @@ export default function Pipeline() {
     <>
       <PageHeader
         title="ML Pipeline"
-        subtitle={`LangGraph agents prepare ${selected.name} for training. Nothing is removed without your approval; the original file is never changed.`}
+        subtitle={`LangGraph agents prepare ${selected.name} for training. Nothing is removed without your approval; every stage is saved as a new dataset version and the original is never changed.`}
         actions={
           canRun && (
-            <button className="button" disabled={busy} onClick={() => start.mutate()}>
-              {data ? "Start new run" : "Start pipeline"}
+            <button className="button" disabled={busy || !version} onClick={() => start.mutate()}>
+              {data ? `Start new run on v${version}` : `Start pipeline on v${version}`}
             </button>
           )
         }
@@ -126,6 +132,14 @@ export default function Pipeline() {
 
       {data && !busy && (
         <>
+          {data.input_version && (
+            <p className="muted text-sm">
+              This run uses <strong>v{data.input_version}</strong>
+              {data.output_versions?.length
+                ? ` and created ${data.output_versions.map((o) => `v${o.version} (${o.stage})`).join(", ")}.`
+                : "."}
+            </p>
+          )}
           {data.interrupt && !canApprove && (
             <div className="info-box">ℹ This run is waiting for column approval by a member with approval rights.</div>
           )}
@@ -372,14 +386,33 @@ const ARTIFACT_LABELS = {
 
 function Downloads({ run }) {
   return (
-    <Card title="Processed datasets" subtitle="The original upload is never changed; every stage writes a new file.">
+    <Card
+      title="Processed datasets"
+      subtitle="Every stage is a new dataset version (see Datasets → Versions). The original upload is never changed."
+    >
       <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-2.5">
-        {run.artifacts.map((stage) => (
-          <button key={stage} className="tile text-left" onClick={() => api.downloadArtifact(run.id, stage)}>
-            <strong>{stage}.csv</strong>
-            <span className="muted text-xs">{ARTIFACT_LABELS[stage]}</span>
-          </button>
-        ))}
+        {run.artifacts.map((stage) => {
+          const output = run.output_versions?.find((o) => o.stage === stage);
+          return (
+            <div key={stage} className="tile">
+              <strong>
+                {stage}
+                {output ? ` · v${output.version}` : ""}
+              </strong>
+              <span className="muted text-xs">{ARTIFACT_LABELS[stage]}</span>
+              <span className="flex gap-3 text-sm">
+                <button className="link" onClick={() => api.downloadArtifact(run.id, stage, "csv")}>
+                  CSV
+                </button>
+                {output && (
+                  <button className="link" onClick={() => api.downloadArtifact(run.id, stage, "parquet")}>
+                    Parquet
+                  </button>
+                )}
+              </span>
+            </div>
+          );
+        })}
       </div>
     </Card>
   );

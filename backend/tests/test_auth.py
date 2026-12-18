@@ -65,7 +65,7 @@ def test_refresh_rotation_and_reuse_detection(client, register):
     second = client.cookies.get("aml_refresh")
     assert second and second != first
 
-    # Purana (already used) token dobara -> reuse detect -> poori family revoke
+    # Reusing an already-used token -> reuse detected -> the whole family is revoked
     client.cookies.clear()
     assert _refresh_with(client, first).status_code == 401
     assert _refresh_with(client, second).status_code == 401

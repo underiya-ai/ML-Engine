@@ -1,6 +1,13 @@
 # Phase 2 Design: Dataset Management
 
-**Status:** ✅ Design approved (18 Dec 2026). Faisle: job queue Phase 8 tak ruki; derived versions Parquet mein; har pipeline stage ka alag version.
+**Status:** ✅ Implemented (18 Dec 2026), 44 tests pass. Faisle: job queue Phase 8 tak ruki; derived versions Parquet mein; har pipeline stage ka alag version.
+
+**Design se alag kya hua (implementation ke dauraan):**
+- Refresh endpoint `POST /datasets/{id}/versions/{n}/refresh` hai; EDA/quality/report/insights `?version=` query parameter lete hain (default: latest).
+- `profile_extractor` ne apna IQR logic rakha; sirf EDA aur Quality shared `analysis/stats.py` use karte hain.
+- Leakage checks tabhi chalte hain jab kam se kam 30 labelled rows hon (chhote data pe false alarm aata tha).
+- Encoding: agar guess koi Latin single-byte encoding ho (jaise cp1250) aur file cp1252 mein decode ho jaye, to cp1252 chunte hain.
+- ID detection camelCase naam bhi pakadta hai (`PassengerId`, `userID`).
 **Pichla phase:** [Phase 1](PHASE_1_DESIGN.md) (foundation, PR #1)
 
 ---

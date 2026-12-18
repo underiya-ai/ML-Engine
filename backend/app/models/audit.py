@@ -9,7 +9,7 @@ from app.db.base import Base, IdMixin
 
 
 class AuditLog(IdMixin, Base):
-    """Sirf insert. Kaun, kya, kab, kahan se."""
+    """Insert-only. Who did what, when, and from where."""
 
     __tablename__ = "audit_logs"
 

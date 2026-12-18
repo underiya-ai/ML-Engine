@@ -1,28 +1,29 @@
-"""Dataset upload + EDA / insights / profile report, sab tenant-scoped storage pe."""
+"""Dataset upload / delete / preview, on tenant-scoped storage and versions."""
 
 import logging
-import threading
 import uuid
-from collections import OrderedDict
 from pathlib import Path
 from typing import BinaryIO
 
 import pandas as pd
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import BadRequest
+from app.core.errors import BadRequest, NotFound
 from app.core.json_utils import to_jsonable
-from app.models import Dataset
-from app.repositories.tenant import DatasetRepository, TenantContext
-from app.services import audit
-from app.services.storage import dataset_prefix, get_storage
+from app.models import Dataset, DatasetVersion, Workflow
+from app.repositories.tenant import DatasetRepository, DatasetVersionRepository, TenantContext
+from app.services import audit, versions
+from app.services.storage import dataset_prefix, get_storage, workflow_prefix
+from app.services.tabular_io import choose_encoding, read_table
 
 
 logger = logging.getLogger(__name__)
 
 ALLOWED_EXTENSIONS = {".csv"}
 ORIGINAL_FILE = "original.csv"
+VALIDATION_ROWS = 1000
 
 
 def _clean_display_name(filename: str) -> str:
@@ -34,15 +35,15 @@ def _clean_display_name(filename: str) -> str:
     return name[:255]
 
 
-def _validate_csv(path: Path) -> int:
-    """File sach me CSV hai? Header + kuch rows parse karke dekho. Column count return."""
+def _read_sample(path: Path, encoding: str) -> pd.DataFrame:
+    """Is the file really a CSV? Parse the header and some rows to find out."""
     try:
-        sample = pd.read_csv(path, nrows=50)
+        sample = read_table(path, encoding=encoding, nrows=VALIDATION_ROWS)
     except Exception as e:
         raise BadRequest(f"Could not read the file as CSV: {e}", code="invalid_csv")
     if sample.shape[1] == 0:
         raise BadRequest("The CSV has no columns", code="invalid_csv")
-    return int(sample.shape[1])
+    return sample
 
 
 def upload(
@@ -53,7 +54,8 @@ def upload(
     stream: BinaryIO,
     project_id: uuid.UUID | None,
     ip: str | None,
-) -> Dataset:
+) -> tuple[Dataset, DatasetVersion, DatasetVersion | None]:
+    """(dataset, v1, duplicate_of) -- duplicate_of is a version with the same file (SHA-256) in this workspace."""
 
     display_name = _clean_display_name(filename)
     storage = get_storage()
@@ -61,10 +63,12 @@ def upload(
     prefix = dataset_prefix(ctx.organization_id, ctx.workspace_id, dataset_id)
     key = f"{prefix}/{ORIGINAL_FILE}"
 
-    size = storage.save_stream(key, stream, get_settings().max_upload_mb * 1024 * 1024)
+    stats = storage.save_stream(key, stream, get_settings().max_upload_mb * 1024 * 1024)
 
     try:
-        columns = _validate_csv(storage.path(key))
+        path = storage.path(key)
+        encoding = choose_encoding(path, stats)
+        sample = _read_sample(path, encoding)
     except BadRequest:
         storage.delete_prefix(prefix)
         raise
@@ -77,107 +81,54 @@ def upload(
             name=display_name,
             original_filename=display_name,
             storage_key=key,
-            size_bytes=size,
-            columns=columns,
+            size_bytes=stats.size,
+            columns=int(sample.shape[1]),
+            latest_version=1,
             created_by=ctx.user.id,
         )
     )
+    version = versions.create_original(db, ctx, dataset, key=key, stats=stats, encoding=encoding, sample=sample)
+    duplicate = DatasetVersionRepository(db, ctx).find_by_sha256_in_workspace(stats.sha256, dataset.id)
+
     audit.record(db, "dataset.upload", user_id=ctx.user.id, organization_id=ctx.organization_id,
                  resource_type="dataset", resource_id=dataset.id,
-                 details={"name": display_name, "size_bytes": size}, ip=ip)
-    return dataset
+                 details={"name": display_name, "size_bytes": stats.size, "sha256": stats.sha256,
+                          "encoding": encoding, "duplicate_of": str(duplicate.id) if duplicate else None},
+                 ip=ip)
+    return dataset, version, duplicate
 
 
-def file_path(dataset: Dataset) -> Path:
-    return get_storage().path(dataset.storage_key)
+def get_version(db: Session, ctx: TenantContext, dataset: Dataset, number: int | None) -> DatasetVersion:
+    """number None -> latest version."""
+    version = DatasetVersionRepository(db, ctx).get_by_number(dataset.id, number or dataset.latest_version)
+    if version is None:
+        raise NotFound("Dataset version")
+    return version
 
 
 def delete(db: Session, ctx: TenantContext, dataset: Dataset, ip: str | None) -> None:
+    # Phase 1 workflows kept their files under the workflows/ prefix: clean those up too
+    legacy_workflow_ids = db.scalars(select(Workflow.id).where(Workflow.dataset_id == dataset.id)).all()
+
     prefix = dataset_prefix(dataset.organization_id, dataset.workspace_id, dataset.id)
     DatasetRepository(db, ctx).delete(dataset)
     audit.record(db, "dataset.delete", user_id=ctx.user.id, organization_id=ctx.organization_id,
                  resource_type="dataset", resource_id=dataset.id, details={"name": dataset.name}, ip=ip)
     db.flush()
-    get_storage().delete_prefix(prefix)
+
+    storage = get_storage()
+    storage.delete_prefix(prefix)
+    for workflow_id in legacy_workflow_ids:
+        try:
+            storage.delete_prefix(workflow_prefix(dataset.organization_id, dataset.workspace_id, workflow_id))
+        except PermissionError:  # Windows: the file is open; the DB rows are gone, files can be removed later
+            logger.warning("Could not delete files of workflow %s", workflow_id)
 
 
-def preview(dataset: Dataset, rows: int) -> dict:
-    df = pd.read_csv(file_path(dataset), nrows=rows)
+def preview(version: DatasetVersion, rows: int) -> dict:
+    df = versions.read(version, nrows=rows)
     return {
+        "version": version.version,
         "columns": df.columns.tolist(),
         "rows": to_jsonable(df.astype(object).where(df.notna(), None).values.tolist()),
     }
-
-
-# ---------------------------------------------------------------------------
-# Caches: original file kabhi badalti nahi, isliye dataset id se cache karna safe hai
-# ---------------------------------------------------------------------------
-
-class _LRU:
-    def __init__(self, size: int):
-        self.size = size
-        self.data: OrderedDict = OrderedDict()
-        self.lock = threading.Lock()
-
-    def get(self, key):
-        with self.lock:
-            if key in self.data:
-                self.data.move_to_end(key)
-                return self.data[key]
-        return None
-
-    def put(self, key, value):
-        with self.lock:
-            self.data[key] = value
-            self.data.move_to_end(key)
-            while len(self.data) > self.size:
-                self.data.popitem(last=False)
-
-
-_eda_cache = _LRU(32)
-_insights_cache = _LRU(32)
-
-
-def eda(db: Session, dataset: Dataset, target: str | None) -> dict:
-    from app.services.eda import run_eda
-
-    key = (dataset.id, target)
-    result = _eda_cache.get(key)
-    if result is None:
-        try:
-            result = run_eda(str(file_path(dataset)), target)
-        except ValueError as e:
-            raise BadRequest(str(e))
-        _eda_cache.put(key, result)
-
-    # Exact shape EDA se pata chalti hai -> DB me save
-    overview = result["overview"]
-    if dataset.rows != overview["rows"]:
-        dataset.rows = overview["rows"]
-        dataset.columns = overview["columns"]
-
-    return result
-
-
-def insights(dataset: Dataset, refresh: bool) -> dict:
-    from app.agents.summary_agent import summary_agent
-    from app.services.profile_extractor import extract_profile_data
-
-    cached = None if refresh else _insights_cache.get(dataset.id)
-    if cached is not None:
-        return cached
-
-    profile = extract_profile_data(str(file_path(dataset)))
-    summary = summary_agent({"profile_state": profile})["summary_state"]
-    result = {"profile": profile, "summary": summary}
-    _insights_cache.put(dataset.id, result)
-    return result
-
-
-def profile_report(dataset: Dataset, refresh: bool) -> Path:
-    from app.services.profile_report import generate_profile_report
-
-    report = file_path(dataset).parent / "profile_report.html"
-    if refresh or not report.exists():
-        generate_profile_report(str(file_path(dataset)), report, title=dataset.name)
-    return report

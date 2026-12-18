@@ -1,4 +1,4 @@
-"""Auth + tenant dependencies. Saare protected routes inhi se guzarte hain."""
+"""Auth and tenant dependencies. Every protected route goes through these."""
 
 import uuid
 from typing import Annotated
@@ -60,9 +60,9 @@ def get_tenant_context(
     x_workspace_id: Annotated[str | None, Header()] = None,
 ) -> TenantContext:
     """
-    Active organization + workspace headers se.
-    Header na ho to user ki pehli organization / pehla workspace.
-    User us organization ka member na ho to 404.
+    Active organization and workspace come from the request headers.
+    Without headers, the user's first organization / first workspace is used.
+    If the user is not a member of that organization, respond with 404.
     """
 
     org_id = _parse_uuid(x_organization_id, "Organization")
@@ -97,7 +97,7 @@ Tenant = Annotated[TenantContext, Depends(get_tenant_context)]
 
 
 def require(permission: str):
-    """Route dependency: role me ye permission honi chahiye."""
+    """Route dependency: the caller's role must include this permission."""
 
     def checker(ctx: Tenant) -> TenantContext:
         if not has_permission(ctx.role, permission):

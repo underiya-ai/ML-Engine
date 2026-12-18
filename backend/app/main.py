@@ -44,7 +44,7 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
-        """Har request ko correlation id; logs aur response header me."""
+        """Give every request a correlation id, in the logs and in a response header."""
         request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
         request_id_var.set(request_id[:64])
         user_id_var.set(None)

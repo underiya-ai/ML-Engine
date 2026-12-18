@@ -3,12 +3,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from app.services.tabular_io import read_table, write_table
+
 
 def clean_dataset(
     file_path: str,
     cleaning_plan: dict,
     column_identifier: dict,
-    output_dir: str
+    output_dir: str,
+    encoding: str | None = None
 ) -> dict:
 
     file_path = Path(file_path)
@@ -16,7 +19,7 @@ def clean_dataset(
     if not file_path.exists():
         raise FileNotFoundError(f"Dataset not found: {file_path}")
 
-    df = pd.read_csv(file_path)
+    df = read_table(file_path, encoding=encoding)
 
     original_rows = len(df)
     original_columns = len(df.columns)
@@ -281,10 +284,8 @@ def clean_dataset(
                     )
 
     # Save cleaned dataset
-    cleaned_path = Path(output_dir) / "cleaned.csv"
-    cleaned_path.parent.mkdir(parents=True, exist_ok=True)
-
-    df.to_csv(cleaned_path, index=False)
+    # Parquet keeps column types; falls back to CSV if Parquet cannot be written
+    cleaned_path = write_table(df, output_dir, "cleaned")
 
     # Return cleaning report
     return {

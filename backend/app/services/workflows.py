@@ -1,24 +1,31 @@
-"""Workflow start / resume / snapshot. Workflow row DB me, graph state checkpointer me."""
+"""
+Workflow start / resume / snapshot. The workflow row lives in the DB, the graph state in the checkpointer.
+
+Phase 2: a workflow runs on one SPECIFIC dataset version, and every completed stage
+(cleaned -> encoded -> scaled) becomes a new dataset version (parent = the previous stage).
+Graph nodes never touch the DB: a node writes a file, and this service registers the version afterwards.
+"""
 
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 
 from langgraph.types import Command
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import BadRequest, Conflict
-from app.models import Dataset, Workflow
+from app.models import Dataset, DatasetVersion, Workflow
 from app.repositories.tenant import TenantContext, WorkflowRepository
-from app.services import audit
-from app.services.datasets import file_path
-from app.services.storage import get_storage, workflow_prefix
+from app.services import audit, versions
+from app.services.storage import dataset_prefix, get_storage
 from app.workflows.runtime import get_graph
 from app.workflows.tabular_prep import APPROVAL_NODE
 
 
 logger = logging.getLogger(__name__)
 
+# stage -> graph state key. Order = lineage order (cleaned's parent is the input, encoded's is cleaned, ...)
 ARTIFACTS = {
     "cleaned": "cleaned_file_path",
     "encoded": "encoded_file_path",
@@ -39,7 +46,7 @@ def _interrupts(snapshot) -> list:
 
 
 def _sync_status(workflow: Workflow) -> None:
-    """Checkpointer ki state se workflow row ka status update karo."""
+    """Update the workflow row's status from the checkpointer state."""
 
     if workflow.status == "failed":
         return
@@ -57,26 +64,56 @@ def _sync_status(workflow: Workflow) -> None:
         workflow.current_step = snapshot.next[0]
 
 
+def output_versions(db: Session, workflow: Workflow) -> dict[str, DatasetVersion]:
+    rows = db.scalars(select(DatasetVersion).where(DatasetVersion.created_by_workflow_id == workflow.id)).all()
+    return {v.label: v for v in rows}
+
+
+def _register_outputs(db: Session, workflow: Workflow) -> None:
+    """Register a version for every stage whose file exists but has no version yet (idempotent)."""
+    values = get_graph().get_state(_config(workflow)).values or {}
+    existing = output_versions(db, workflow)
+    parent = db.get(DatasetVersion, workflow.dataset_version_id)
+
+    for stage, key in ARTIFACTS.items():
+        path = values.get(key)
+        if not path:
+            break
+        if stage in existing:
+            parent = existing[stage]
+            continue
+        parent = versions.register_output(
+            db, dataset_id=workflow.dataset_id, parent=parent, path=Path(path), label=stage,
+            workflow_id=workflow.id, user_id=workflow.created_by,
+        )
+        audit.record(db, "dataset.version_created", organization_id=workflow.organization_id,
+                     resource_type="dataset", resource_id=workflow.dataset_id,
+                     details={"version": parent.version, "label": stage, "workflow_id": str(workflow.id)})
+
+
 def _run(db: Session, workflow: Workflow, payload) -> None:
     try:
         get_graph().invoke(payload, config=_config(workflow))
-    except Exception as e:  # node fail: status failed, message user ko dikhega
+    except Exception as e:  # a node failed: status failed, the message is shown to the user
         logger.exception("Workflow %s failed", workflow.id)
         workflow.status = "failed"
         workflow.error = str(e)[:4000]
         audit.record(db, "workflow.failed", organization_id=workflow.organization_id,
                      resource_type="workflow", resource_id=workflow.id, details={"error": str(e)[:500]})
 
+    # Stages that finished before a failure still become versions
+    _register_outputs(db, workflow)
     _sync_status(workflow)
     db.commit()
 
 
-def start(db: Session, ctx: TenantContext, dataset: Dataset, ip: str | None) -> Workflow:
+def start(db: Session, ctx: TenantContext, dataset: Dataset, version: DatasetVersion, ip: str | None) -> Workflow:
 
     workflow = WorkflowRepository(db, ctx).add(
         Workflow(
             workspace_id=ctx.workspace_id,
             dataset_id=dataset.id,
+            dataset_version_id=version.id,
             status="running",
             current_step="profile_extractor",
             created_by=ctx.user.id,
@@ -84,14 +121,18 @@ def start(db: Session, ctx: TenantContext, dataset: Dataset, ip: str | None) -> 
         )
     )
     audit.record(db, "workflow.start", user_id=ctx.user.id, organization_id=ctx.organization_id,
-                 resource_type="workflow", resource_id=workflow.id, details={"dataset_id": str(dataset.id)}, ip=ip)
-    db.commit()  # lamba run shuru hone se pehle row dikhni chahiye
+                 resource_type="workflow", resource_id=workflow.id, details={"dataset_id": str(dataset.id), "version": version.version}, ip=ip)
+    db.commit()  # the row must be visible before the long run starts
 
-    output_dir = get_storage().path(workflow_prefix(ctx.organization_id, ctx.workspace_id, workflow.id))
+    # Inside the dataset's folder: deleting the dataset removes these files too
+    output_dir = get_storage().path(
+        f"{dataset_prefix(ctx.organization_id, ctx.workspace_id, dataset.id)}/workflows/{workflow.id}"
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
 
     initial_state = {
-        "file_path": str(file_path(dataset)),
+        "file_path": str(versions.path_of(version)),
+        "file_encoding": version.encoding,
         "output_dir": str(output_dir),
         "profile_state": {},
         "summary_state": {},
@@ -108,7 +149,7 @@ def start(db: Session, ctx: TenantContext, dataset: Dataset, ip: str | None) -> 
 
 def resume(db: Session, ctx: TenantContext, workflow: Workflow, columns: list[str], ip: str | None) -> Workflow:
 
-    # Row lock: do requests ek saath approve na kar sakein
+    # Row lock: two requests cannot approve at the same time
     locked = db.scalar(select(Workflow).where(Workflow.id == workflow.id).with_for_update())
     if locked.status != "awaiting_approval":
         raise Conflict(f"Workflow is '{locked.status}', not waiting for approval")
@@ -131,20 +172,27 @@ def resume(db: Session, ctx: TenantContext, workflow: Workflow, columns: list[st
 
 
 def _public(result):
-    """Server ke andar ke file paths API response me nahi bhejne."""
+    """Never send server-side file paths in API responses."""
     if not isinstance(result, dict):
         return result
     return {k: v for k, v in result.items() if not k.endswith("_file_path")} or None
 
 
-def snapshot(workflow: Workflow) -> dict:
+def snapshot(db: Session, workflow: Workflow) -> dict:
     state = get_graph().get_state(_config(workflow))
     values = state.values or {}
     interrupts = _interrupts(state)
+    input_version = db.get(DatasetVersion, workflow.dataset_version_id)
+    outputs = output_versions(db, workflow)
 
     return {
         "id": workflow.id,
         "dataset_id": workflow.dataset_id,
+        "input_version": input_version.version if input_version else None,
+        "output_versions": [
+            {"stage": stage, "version": outputs[stage].version, "format": outputs[stage].format}
+            for stage in ARTIFACTS if stage in outputs
+        ],
         "workspace_id": workflow.workspace_id,
         "type": workflow.type,
         "status": workflow.status,
@@ -168,9 +216,14 @@ def snapshot(workflow: Workflow) -> dict:
     }
 
 
-def artifact_path(workflow: Workflow, stage: str):
+def artifact_version(db: Session, workflow: Workflow, stage: str) -> DatasetVersion | None:
+    """Output version of a stage (Phase 2+). None for Phase 1 workflows."""
     if stage not in ARTIFACTS:
         raise BadRequest(f"Unknown artifact '{stage}'")
+    return output_versions(db, workflow).get(stage)
+
+
+def legacy_artifact_path(workflow: Workflow, stage: str) -> str | None:
+    """Phase 1 workflows: the file is only in the graph state, no version exists."""
     values = get_graph().get_state(_config(workflow)).values or {}
-    path = values.get(ARTIFACTS[stage])
-    return path
+    return values.get(ARTIFACTS[stage])

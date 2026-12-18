@@ -24,7 +24,7 @@ def get_sessionmaker() -> sessionmaker[Session]:
 
 
 def get_db() -> Iterator[Session]:
-    """FastAPI dependency: har request ka apna session; error pe rollback."""
+    """FastAPI dependency: one session per request, rolled back on error."""
     session = get_sessionmaker()()
     try:
         yield session

@@ -1,16 +1,22 @@
 import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api } from "../api";
-import { useDatasets } from "../hooks";
+import { RETRY_DELAY_MS, retryWhileComputing, useDatasets, useVersions } from "../hooks";
 import { Empty, ErrorBox, Loader, PageHeader } from "../components/ui";
 
 export default function ProfileReport() {
   const { selected } = useDatasets();
+  const { number: version } = useVersions(selected);
   const [url, setUrl] = useState(null);
 
-  // Report auth header ke saath fetch hoti hai, phir blob URL se iframe me
+  // The report is fetched with the auth header, then shown in an iframe via a blob URL
   const load = useMutation({
-    mutationFn: (refresh) => api.reportHtml(selected.id, refresh),
+    mutationFn: async (refresh) => {
+      if (refresh) await api.refreshProfile(selected.id, version, "report");
+      return api.reportHtml(selected.id, version);
+    },
+    retry: retryWhileComputing,
+    retryDelay: RETRY_DELAY_MS,
     onSuccess: (html) => setUrl(URL.createObjectURL(new Blob([html], { type: "text/html" }))),
   });
 
@@ -18,7 +24,7 @@ export default function ProfileReport() {
     setUrl(null);
     load.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.id]);
+  }, [selected?.id, version]);
 
   useEffect(() => () => url && URL.revokeObjectURL(url), [url]);
 
@@ -35,7 +41,7 @@ export default function ProfileReport() {
     <>
       <PageHeader
         title="Profile Report"
-        subtitle={`Full YData profiling report for ${selected.name}. The first run can take a while on large files; later runs open the saved report.`}
+        subtitle={`Full YData profiling report for ${selected.name} (v${version ?? "?"}). The first run can take a while on large files; later runs open the saved report.`}
         actions={
           url && (
             <>

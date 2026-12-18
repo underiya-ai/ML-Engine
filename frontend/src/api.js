@@ -19,7 +19,7 @@ async function parseError(response) {
   return new ApiError(response.status, err.code, message, err.request_id);
 }
 
-// Ek hi refresh request chale, chahe 5 calls ek saath 401 payein
+// Only one refresh request runs, even if 5 calls get a 401 at the same time
 let refreshing = null;
 
 export async function refreshSession() {
@@ -75,13 +75,19 @@ async function request(path, options) {
   return response.status === 204 ? null : response.json();
 }
 
+// Builds "?a=1&b=2", skipping empty values
+function query(params) {
+  const entries = Object.entries(params).filter(([, v]) => v !== null && v !== undefined && v !== "");
+  return entries.length ? `?${new URLSearchParams(entries)}` : "";
+}
+
 const json = (method, body) => ({
   method,
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
 });
 
-// Auth header ke saath file download (plain <a href> bearer token nahi bhej sakta)
+// File download with the auth header (a plain <a href> cannot send a bearer token)
 async function downloadFile(path, filename) {
   const blob = await (await raw(path)).blob();
   const url = URL.createObjectURL(blob);
@@ -109,18 +115,27 @@ export const api = {
     return request("/datasets/upload", { method: "POST", body: form });
   },
   deleteDataset: (id) => request(`/datasets/${id}`, { method: "DELETE" }),
-  preview: (id, rows = 20) => request(`/datasets/${id}/preview?rows=${rows}`),
-  downloadDataset: (id, name) => downloadFile(`/datasets/${id}/download`, name),
-  eda: (id, target) =>
-    request(`/datasets/${id}/eda${target ? `?target=${encodeURIComponent(target)}` : ""}`),
-  insights: (id, refresh = false) => request(`/datasets/${id}/insights?refresh=${refresh}`, { method: "POST" }),
-  reportHtml: async (id, refresh = false) => (await raw(`/datasets/${id}/report?refresh=${refresh}`)).text(),
+  // versions
+  versions: (id) => request(`/datasets/${id}/versions`),
+  versionPreview: (id, version, rows = 20) => request(`/datasets/${id}/versions/${version}/preview?rows=${rows}`),
+  downloadVersion: (id, version, format, filename) =>
+    downloadFile(`/datasets/${id}/versions/${version}/download?format=${format}`, filename),
+  compareVersions: (id, a, b) => request(`/datasets/${id}/versions/compare?a=${a}&b=${b}`),
+
+  // saved profiles (computed once per version, then served from the database)
+  eda: (id, version, target) => request(`/datasets/${id}/profile${query({ version, target })}`),
+  quality: (id, version, target) => request(`/datasets/${id}/quality${query({ version, target })}`),
+  insights: (id, version) => request(`/datasets/${id}/insights${query({ version })}`, { method: "POST" }),
+  refreshProfile: (id, version, kind, target) =>
+    request(`/datasets/${id}/versions/${version}/refresh`, json("POST", { kind, target: target || null })),
+  reportHtml: async (id, version) => (await raw(`/datasets/${id}/report${query({ version })}`)).text(),
 
   // workflows
-  startWorkflow: (dataset_id) => request("/workflows", json("POST", { dataset_id })),
+  startWorkflow: (dataset_id, version) => request("/workflows", json("POST", { dataset_id, version })),
   resumeWorkflow: (id, selected_columns_to_remove) =>
     request(`/workflows/${id}/resume`, json("POST", { selected_columns_to_remove })),
   getWorkflow: (id) => request(`/workflows/${id}`),
   listWorkflows: (datasetId) => request(`/workflows?limit=50${datasetId ? `&dataset_id=${datasetId}` : ""}`),
-  downloadArtifact: (id, stage) => downloadFile(`/workflows/${id}/artifacts/${stage}`, `${stage}.csv`),
+  downloadArtifact: (id, stage, format = "csv") =>
+    downloadFile(`/workflows/${id}/artifacts/${stage}?format=${format}`, `${stage}.${format}`),
 };

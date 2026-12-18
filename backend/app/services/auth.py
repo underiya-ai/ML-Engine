@@ -22,7 +22,7 @@ from app.models import Organization, OrganizationMember, RefreshToken, User, Wor
 from app.services import audit
 
 
-# Timing attack se bachne ke liye: user na mile tab bhi ek hash verify karo
+# Against timing attacks: verify a hash even when the user does not exist
 _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
 
 
@@ -39,7 +39,7 @@ def _unique_slug(db: Session, name: str) -> str:
 
 
 def register(db: Session, *, email: str, password: str, full_name: str, ip: str | None) -> User:
-    """Naya user + uski personal organization (owner) + 'Default' workspace."""
+    """New user + their personal organization (as owner) + a 'Default' workspace."""
 
     email = email.strip().lower()
     if db.scalar(select(User.id).where(User.email == email)):
@@ -108,9 +108,9 @@ def issue_tokens(
 
 def rotate_refresh_token(db: Session, raw_token: str, *, user_agent: str | None, ip: str | None) -> tuple[User, dict]:
     """
-    Refresh token ko naye token se badlo.
-    Agar koi pehle se revoke hua token dobara aaye (chori ka signal),
-    to us poori family ke saare tokens revoke kar do.
+    Swap a refresh token for a new one.
+    If an already-revoked token shows up again (a sign of theft),
+    revoke every token in that family.
     """
 
     token = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(raw_token)))

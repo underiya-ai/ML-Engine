@@ -13,7 +13,7 @@ def test_upload_rejects_non_csv(client, register):
 
 def test_upload_stores_under_uuid_key(client, register):
     alice = register()
-    response = alice.upload(name="CON.csv")  # Windows reserved naam bhi chalna chahiye
+    response = alice.upload(name="CON.csv")  # a Windows reserved name must work too
     assert response.status_code == 201
     body = response.json()
     assert body["name"] == "CON.csv"
@@ -46,7 +46,7 @@ def test_insights_use_summary_agent(client, register):
     dataset_id = alice.upload().json()["id"]
     response = client.post(f"/api/v1/datasets/{dataset_id}/insights", headers=alice.headers())
     assert response.status_code == 200
-    assert response.json()["summary"]["dataset_summary"] == "8 rows, 6 columns"
+    assert response.json()["result"]["summary"]["dataset_summary"] == "8 rows, 6 columns"
 
 
 def test_delete_removes_files(client, register):

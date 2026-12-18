@@ -1,8 +1,8 @@
 """
-Storage abstraction. Abhi LocalStorage; Phase 8 me S3 / Azure Blob isi interface ke peeche aayenge.
+Storage abstraction. LocalStorage for now; S3 / Azure Blob plug in behind the same interface in Phase 8.
 
-Disk pe naam hamesha UUID based hote hain (Windows reserved names jaise CON/NUL,
-lambe paths aur same naam ki do files ki dikkat khatam).
+Names on disk are always UUID-based (no trouble with Windows reserved names like CON/NUL,
+long paths, or two files with the same name).
 """
 
 import shutil
@@ -13,10 +13,12 @@ from typing import BinaryIO, Protocol
 
 from app.core.config import get_settings
 from app.core.errors import BadRequest
+from app.services.tabular_io import StreamStats, replace_with_retry
 
 
 class StorageBackend(Protocol):
-    def save_stream(self, key: str, stream: BinaryIO, max_bytes: int) -> int: ...
+    def save_stream(self, key: str, stream: BinaryIO, max_bytes: int) -> StreamStats: ...
+    def key_of(self, path: Path) -> str: ...
     def path(self, key: str) -> Path: ...
     def exists(self, key: str) -> bool: ...
     def delete_prefix(self, prefix: str) -> None: ...
@@ -38,7 +40,7 @@ class LocalStorage:
 
     def path(self, key: str) -> Path:
         path = (self.root / key).resolve()
-        # key se root ke bahar nikalna impossible
+        # a key can never escape the storage root
         if self.root not in path.parents and path != self.root:
             raise BadRequest("Invalid storage key")
         return path
@@ -46,29 +48,40 @@ class LocalStorage:
     def exists(self, key: str) -> bool:
         return self.path(key).exists()
 
-    def save_stream(self, key: str, stream: BinaryIO, max_bytes: int) -> int:
+    def key_of(self, path: Path) -> str:
+        """Absolute path inside storage -> key (the DB always stores keys, never paths)."""
+        path = Path(path).resolve()
+        if self.root not in path.parents:
+            raise ValueError("Path is outside storage root")
+        return path.relative_to(self.root).as_posix()
+
+    def save_stream(self, key: str, stream: BinaryIO, max_bytes: int) -> StreamStats:
+        """
+        Write the stream to disk and, in the SAME pass, compute size + SHA-256 + UTF-8 validity
+        (a 500 MB file never has to be read twice).
+        """
         path = self.path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".part")
-        written = 0
+        stats = StreamStats()
 
         try:
             with open(tmp, "wb") as out:
                 while chunk := stream.read(1024 * 1024):
-                    written += len(chunk)
-                    if written > max_bytes:
+                    if stats.size + len(chunk) > max_bytes:
                         raise BadRequest(f"File is larger than {max_bytes // (1024 * 1024)} MB", code="file_too_large")
+                    stats.update(chunk)
                     out.write(chunk)
-            tmp.replace(path)
+            replace_with_retry(tmp, path)
         finally:
             if tmp.exists():
                 tmp.unlink()
 
-        return written
+        return stats.finish()
 
     def delete_prefix(self, prefix: str) -> None:
         target = self.path(prefix)
-        # Windows pe khuli file turant delete nahi hoti; thoda ruk ke retry
+        # On Windows an open file cannot be deleted right away; wait briefly and retry
         for attempt in range(3):
             try:
                 if target.is_dir():

@@ -7,7 +7,7 @@ import pandas as pd
 
 
 def llm_content_to_text(content) -> str:
-    """LLM response.content kabhi string hota hai, kabhi list of parts (Gemini)."""
+    """LLM response.content is sometimes a string, sometimes a list of parts (Gemini)."""
 
     if isinstance(content, list):
         content = "".join(
@@ -20,8 +20,8 @@ def llm_content_to_text(content) -> str:
 
 def parse_llm_json(content):
     """
-    LLM ka output JSON me parse karo.
-    ```json ... ``` fences aur aage-peeche ka extra text hata deta hai.
+    Parse LLM output as JSON.
+    Strips ```json ... ``` fences and any extra text before or after.
     """
 
     text = llm_content_to_text(content)
@@ -33,7 +33,7 @@ def parse_llm_json(content):
     try:
         return json.loads(text)
     except json.JSONDecodeError:
-        # Pehle '{' / '[' se last '}' / ']' tak ka hissa try karo
+        # Try the span from the first '{' / '[' to the last '}' / ']'
         starts = [i for i in (text.find("{"), text.find("[")) if i != -1]
         if not starts:
             raise
@@ -43,7 +43,7 @@ def parse_llm_json(content):
 
 
 def to_jsonable(value):
-    """numpy / pandas values ko JSON-safe Python values me convert karo (NaN/inf -> None)."""
+    """Convert numpy / pandas values into JSON-safe Python values (NaN/inf -> None)."""
 
     if isinstance(value, dict):
         return {str(k): to_jsonable(v) for k, v in value.items()}

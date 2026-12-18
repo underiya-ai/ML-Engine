@@ -14,7 +14,7 @@ class Organization(IdMixin, TimestampMixin, Base):
 
     name: Mapped[str] = mapped_column(String(200))
     slug: Mapped[str] = mapped_column(String(120), unique=True)
-    plan: Mapped[str] = mapped_column(String(40), default="free")  # billing ke liye ready
+    plan: Mapped[str] = mapped_column(String(40), default="free")  # ready for billing
 
     members: Mapped[list["OrganizationMember"]] = relationship(back_populates="organization")
     workspaces: Mapped[list["Workspace"]] = relationship(back_populates="organization")

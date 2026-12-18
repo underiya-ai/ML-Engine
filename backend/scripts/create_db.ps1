@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-  Autonomous ML Platform ke liye PostgreSQL role + database banata hai,
-  backend\.env me DATABASE_URL / SECRET_KEY likhta hai, aur migrations chalata hai.
+  Creates the PostgreSQL role and database for the Autonomous ML Platform,
+  writes DATABASE_URL / SECRET_KEY to backend\.env, and runs the migrations.
 
 .EXAMPLE
   cd backend
@@ -21,7 +21,7 @@ $ErrorActionPreference = "Stop"
 $BackendDir = Split-Path -Parent $PSScriptRoot
 $EnvFile = Join-Path $BackendDir ".env"
 
-# --- psql dhoondo ---------------------------------------------------------
+# --- find psql --------------------------------------------------------------
 if (-not $PgBin) {
     $latest = Get-ChildItem "C:\Program Files\PostgreSQL" -Directory -ErrorAction SilentlyContinue |
         Sort-Object { [int]($_.Name -replace '\D', '') } -Descending | Select-Object -First 1
@@ -32,7 +32,7 @@ $Psql = Join-Path $PgBin "psql.exe"
 if (-not (Test-Path $Psql)) { throw "psql.exe not found at $Psql" }
 Write-Host "Using $Psql"
 
-# --- random secrets (sirf letters + digits: URL escaping ki zarurat nahi) ---
+# --- random secrets (letters + digits only: no URL escaping needed) ---------
 function New-RandomString([int]$Length) {
     $chars = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789".ToCharArray()
     $bytes = New-Object byte[] $Length
@@ -75,14 +75,14 @@ try {
     } else {
         Write-Host "Database '$DbName' already exists"
     }
-    # Sirf app role connect kar sake
+    # Only the app role may connect
     Invoke-Psql "REVOKE CONNECT ON DATABASE $DbName FROM PUBLIC; GRANT CONNECT ON DATABASE $DbName TO $AppUser" | Out-Null
 }
 finally {
     Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue
 }
 
-# --- backend\.env update (UTF-8 bina BOM) ---------------------------------
+# --- update backend\.env (UTF-8 without BOM) -------------------------------
 $lines = @()
 if (Test-Path $EnvFile) { $lines = Get-Content $EnvFile -Encoding UTF8 }
 $hasSecret = $lines | Where-Object { $_ -match '^\s*SECRET_KEY\s*=' }

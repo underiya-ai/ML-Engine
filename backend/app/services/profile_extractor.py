@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 from pathlib import Path
 
+from app.services.tabular_io import is_parquet, read_table
 from app.workflows.state import DatasetProfileState
 
 
@@ -35,7 +36,8 @@ def safe_number(value):
 
 
 def extract_profile_data(
-    file_path: str
+    file_path: str,
+    encoding: str | None = None
 ) -> DatasetProfileState:
 
     
@@ -49,16 +51,16 @@ def extract_profile_data(
             f"Dataset not found: {file_path}"
         )
 
-    if file_path.suffix.lower() != ".csv":
+    if file_path.suffix.lower() != ".csv" and not is_parquet(file_path):
         raise ValueError(
-            "Only CSV files are supported."
+            "Only CSV and Parquet files are supported."
         )
 
     
     # 2. LOAD DATASET
     
 
-    df = pd.read_csv(file_path)
+    df = read_table(file_path, encoding=encoding)
 
     dataset_name = file_path.name
 

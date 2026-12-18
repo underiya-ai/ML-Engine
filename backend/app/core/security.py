@@ -12,7 +12,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from app.core.config import get_settings
 
 
-_hasher = PasswordHasher()  # argon2id, library ke recommended parameters
+_hasher = PasswordHasher()  # argon2id with the library's recommended parameters
 JWT_ALGORITHM = "HS256"
 
 
@@ -48,7 +48,7 @@ def create_access_token(user_id: uuid.UUID) -> tuple[str, int]:
 
 
 def decode_access_token(token: str) -> uuid.UUID | None:
-    """Valid token -> user id, warna None."""
+    """Valid token -> user id, otherwise None."""
     try:
         payload = jwt.decode(
             token,
@@ -69,7 +69,7 @@ def decode_access_token(token: str) -> uuid.UUID | None:
 
 
 def new_refresh_token() -> tuple[str, str]:
-    """(raw token jo cookie me jayega, uska SHA-256 hash jo DB me jayega)"""
+    """(raw token for the cookie, its SHA-256 hash for the database)"""
     raw = secrets.token_urlsafe(32)
     return raw, hash_refresh_token(raw)
 

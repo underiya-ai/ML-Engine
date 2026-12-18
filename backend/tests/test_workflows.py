@@ -25,7 +25,7 @@ def test_pipeline_pauses_survives_restart_and_completes(client, register):
     assert run["status"] == "awaiting_approval"
     assert {c["column"] for c in run["interrupt"]["columns"]} >= {"PassengerId", "Age", "Sex"}
 
-    # --- "Server restart": graph + checkpointer pool band, naya bana ---
+    # --- "Server restart": close the graph and checkpointer pool, build new ones ---
     runtime.shutdown()
 
     unknown = client.post(f"/api/v1/workflows/{run['id']}/resume",
@@ -39,7 +39,7 @@ def test_pipeline_pauses_survives_restart_and_completes(client, register):
     assert done["status"] == "completed", done["error"]
     assert done["selected_columns_to_remove"] == ["PassengerId"]
     assert done["artifacts"] == ["cleaned", "encoded", "scaled"]
-    assert "cleaned_file_path" not in done["cleaning_state"]  # server paths leak nahi hote
+    assert "cleaned_file_path" not in done["cleaning_state"]  # server paths never leak
 
     scaled = client.get(f"/api/v1/workflows/{run['id']}/artifacts/scaled", headers=alice.headers())
     assert scaled.status_code == 200
@@ -48,12 +48,12 @@ def test_pipeline_pauses_survives_restart_and_completes(client, register):
     assert {"Sex_female", "Sex_male"} <= set(df.columns)
     assert df["Age"].isna().sum() == 0
 
-    # Dobara approve nahi ho sakta
+    # Cannot be approved twice
     again = client.post(f"/api/v1/workflows/{run['id']}/resume",
                         json={"selected_columns_to_remove": []}, headers=alice.headers())
     assert again.status_code == 409
 
-    # Original file kabhi nahi badli
+    # The original file never changed
     assert _sha(original) == original_hash
 
     listed = client.get(f"/api/v1/workflows?dataset_id={dataset_id}", headers=alice.headers()).json()

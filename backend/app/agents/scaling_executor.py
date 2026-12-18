@@ -8,6 +8,7 @@ from sklearn.preprocessing import (
     MaxAbsScaler
 )
 
+from app.services.tabular_io import read_table, write_table
 from app.workflows.state import MLState
 
 
@@ -29,7 +30,7 @@ def scaling_executor_node(state: MLState) -> dict:
             f"Encoded dataset not found: {file_path}"
         )
 
-    df = pd.read_csv(file_path)
+    df = read_table(file_path)
     original_columns = len(df.columns)
 
     changes = []
@@ -71,8 +72,7 @@ def scaling_executor_node(state: MLState) -> dict:
             "method": method
         })
 
-    scaled_path = Path(state["output_dir"]) / "scaled.csv"
-    df.to_csv(scaled_path, index=False)
+    scaled_path = write_table(df, state["output_dir"], "scaled")
 
     result = {
         "scaled_file_path": str(scaled_path),

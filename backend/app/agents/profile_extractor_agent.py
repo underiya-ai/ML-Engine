@@ -10,7 +10,7 @@ def profile_extractor_node(state: MLState) -> dict:
     file_path = state["file_path"]
 
     # Extract dataset profile
-    profile_state = extract_profile_data(file_path)
+    profile_state = extract_profile_data(file_path, state.get("file_encoding"))
 
     return {
         "profile_state": profile_state

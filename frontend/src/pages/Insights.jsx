@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
-import { useDatasets } from "../hooks";
+import { RETRY_DELAY_MS, retryWhileComputing, useDatasets, useVersions } from "../hooks";
 import { BulletList, Card, Empty, ErrorBox, JsonView, Loader, PageHeader } from "../components/ui";
 
 const SECTIONS = [
@@ -14,19 +14,22 @@ const SECTIONS = [
 
 export default function Insights() {
   const { selected } = useDatasets();
+  const { number: version } = useVersions(selected);
   const queryClient = useQueryClient();
+  const key = ["insights", selected?.id, version];
 
-  // AI call mehnga hai: sirf button dabane pe chalao, result cache me rakho
-  const cached = useQuery({
-    queryKey: ["insights", selected?.id],
-    queryFn: () => null,
-    enabled: false,
-    staleTime: Infinity,
-  });
+  // AI calls are expensive: they run only on a button press. The result is saved on the
+  // server per version, so it is still there after a reload.
+  const cached = useQuery({ queryKey: key, queryFn: () => null, enabled: false, staleTime: Infinity });
 
   const generate = useMutation({
-    mutationFn: (refresh) => api.insights(selected.id, refresh),
-    onSuccess: (data) => queryClient.setQueryData(["insights", selected.id], data),
+    mutationFn: (refresh) =>
+      (refresh ? api.refreshProfile(selected.id, version, "insights") : api.insights(selected.id, version)).then(
+        (profile) => profile.result
+      ),
+    onSuccess: (data) => queryClient.setQueryData(key, data),
+    retry: retryWhileComputing,
+    retryDelay: RETRY_DELAY_MS,
   });
 
   if (!selected) {
@@ -45,7 +48,7 @@ export default function Insights() {
     <>
       <PageHeader
         title="AI Insights"
-        subtitle={`Profile Extractor + Summary Agent (Gemini) explain ${selected.name} in plain language. Does not change the data.`}
+        subtitle={`Profile Extractor + Summary Agent (Gemini) explain ${selected.name} (v${version ?? "?"}) in plain language. Does not change the data; the result is saved per version.`}
         actions={
           <button
             className="button"

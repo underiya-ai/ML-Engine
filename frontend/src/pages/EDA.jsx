@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api";
-import { useDatasets } from "../hooks";
+import { RETRY_DELAY_MS, retryWhileComputing, useDatasets, useVersions } from "../hooks";
 import {
   Badge,
   Card,
@@ -29,14 +29,18 @@ const KIND_TONE = {
 
 export default function EDA() {
   const { selected } = useDatasets();
+  const { number: version } = useVersions(selected);
   const [tab, setTab] = useState("overview");
   const [target, setTarget] = useState("");
 
+  // Saved per version: the first open computes it, later opens read it from the database
   const eda = useQuery({
-    queryKey: ["eda", selected?.id, target],
-    queryFn: () => api.eda(selected.id, target),
-    enabled: !!selected,
+    queryKey: ["eda", selected?.id, version, target],
+    queryFn: () => api.eda(selected.id, version, target).then((profile) => profile.result),
+    enabled: !!selected && !!version,
     staleTime: Infinity,
+    retry: retryWhileComputing,
+    retryDelay: RETRY_DELAY_MS,
   });
 
   if (!selected) {
@@ -63,7 +67,7 @@ export default function EDA() {
     <>
       <PageHeader
         title="Automatic EDA"
-        subtitle={`Exploratory analysis of ${selected.name}. Runs instantly with pandas, no AI agents and no pipeline.`}
+        subtitle={`Exploratory analysis of ${selected.name} (v${version ?? "?"}). Pure pandas, no AI agents and no pipeline. Computed once per version and saved.`}
         actions={
           data && (
             <label className="field inline">
@@ -81,7 +85,15 @@ export default function EDA() {
         }
       />
 
-      {eda.isLoading && <Loader text="Analysing dataset..." />}
+      {eda.isLoading && (
+        <Loader
+          text={
+            eda.failureReason?.code === "profile_in_progress"
+              ? "Another request is analysing this version; waiting for its result..."
+              : "Analysing dataset (first time for this version; large files take longer)..."
+          }
+        />
+      )}
       <ErrorBox error={eda.error?.message} />
 
       {data && (

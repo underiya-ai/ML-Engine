@@ -57,7 +57,7 @@ def setup_logging() -> None:
 
     if settings.environment != "test":
         settings.log_dir.mkdir(parents=True, exist_ok=True)
-        # Windows pe file rotate tabhi hoti hai jab koi aur process use khule na rakhe
+        # On Windows a log file can only rotate when no other process holds it open
         file_handler = logging.handlers.RotatingFileHandler(
             settings.log_dir / "app.log", maxBytes=10 * 1024 * 1024, backupCount=10, encoding="utf-8", delay=True
         )

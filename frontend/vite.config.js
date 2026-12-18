@@ -2,8 +2,8 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-// /api ko backend pe proxy: browser ke liye same-origin (production me IIS yahi karega),
-// isliye refresh-token cookie aur CORS ki dikkat nahi.
+// Proxy /api to the backend: same-origin for the browser (IIS does the same in production),
+// so there is no trouble with the refresh-token cookie or CORS.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {

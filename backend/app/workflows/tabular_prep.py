@@ -5,7 +5,7 @@ START → profile_extractor → summary_agent → column_identifier → human_co
       → cleaning_agent → cleaning_executor → categorical_plan → categorical_handling
       → scaling_plan → scaling_executor → END
 
-LLM sirf *plan* banate hain; executors deterministic pandas / sklearn code hain.
+LLMs only *plan*; the executors are deterministic pandas / sklearn code.
 """
 
 from langgraph.graph import END, START, StateGraph
@@ -52,7 +52,7 @@ def human_column_selection_node(state: MLState):
 
 
 def build_graph(checkpointer):
-    # Node functions module globals se liye jaate hain -> tests unhe fake se badal sakte hain
+    # Node functions are looked up in module globals -> tests can swap in fakes
     g = globals()
     nodes = {
         "profile_extractor": g["profile_extractor_node"],

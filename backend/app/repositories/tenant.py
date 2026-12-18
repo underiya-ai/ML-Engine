@@ -1,9 +1,9 @@
 """
 Tenant-scoped repositories.
 
-Har query yahan se jaati hai aur HAMESHA organization_id se filter hoti hai.
-Doosri organization ka record maango to None milta hai -> API 404 deti hai
-(403 nahi, taaki record ke hone ka bhi pata na chale).
+Every query goes through here and is ALWAYS filtered by organization_id.
+Asking for another organization's record returns None -> the API answers 404
+(not 403, so it does not even reveal that the record exists).
 """
 
 import uuid
@@ -13,7 +13,7 @@ from typing import Generic, TypeVar
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import Dataset, Organization, Project, User, Workflow, Workspace
+from app.models import Dataset, DatasetProfile, DatasetVersion, Organization, Project, User, Workflow, Workspace
 
 
 @dataclass(frozen=True)
@@ -32,7 +32,7 @@ class TenantContext:
         return self.workspace.id
 
 
-ModelT = TypeVar("ModelT", Dataset, Workflow, Project, Workspace)
+ModelT = TypeVar("ModelT", Dataset, DatasetVersion, DatasetProfile, Workflow, Project, Workspace)
 
 
 class TenantRepository(Generic[ModelT]):
@@ -49,7 +49,7 @@ class TenantRepository(Generic[ModelT]):
         return self.db.scalar(self._base().where(self.model.id == id_))
 
     def add(self, obj: ModelT) -> ModelT:
-        # Galti se doosre tenant me likhna impossible
+        # Writing into another tenant by mistake is impossible
         obj.organization_id = self.ctx.organization_id
         self.db.add(obj)
         self.db.flush()
@@ -110,3 +110,32 @@ class WorkflowRepository(TenantRepository[Workflow]):
         if dataset_id:
             stmt = stmt.where(Workflow.dataset_id == dataset_id)
         return self._page(stmt, limit, offset)
+
+
+class DatasetVersionRepository(TenantRepository[DatasetVersion]):
+    """The dataset is checked first with get_in_workspace; versions are then looked up by its id."""
+
+    model = DatasetVersion
+
+    def list_for_dataset(self, dataset_id: uuid.UUID) -> list[DatasetVersion]:
+        stmt = self._base().where(DatasetVersion.dataset_id == dataset_id).order_by(DatasetVersion.version)
+        return list(self.db.scalars(stmt).all())
+
+    def get_by_number(self, dataset_id: uuid.UUID, version: int) -> DatasetVersion | None:
+        return self.db.scalar(
+            self._base().where(DatasetVersion.dataset_id == dataset_id, DatasetVersion.version == version)
+        )
+
+    def find_by_sha256_in_workspace(self, sha256: str, exclude_dataset_id: uuid.UUID) -> DatasetVersion | None:
+        stmt = (
+            self._base()
+            .join(Dataset, Dataset.id == DatasetVersion.dataset_id)
+            .where(
+                DatasetVersion.sha256 == sha256,
+                Dataset.workspace_id == self.ctx.workspace_id,
+                DatasetVersion.dataset_id != exclude_dataset_id,
+            )
+            .order_by(DatasetVersion.created_at)
+            .limit(1)
+        )
+        return self.db.scalar(stmt)

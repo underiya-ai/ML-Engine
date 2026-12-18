@@ -1,4 +1,4 @@
-"""App settings: .env se padhe jaate hain aur start pe validate hote hain."""
+"""App settings: read from .env and validated at startup."""
 
 from functools import lru_cache
 from pathlib import Path
@@ -15,9 +15,9 @@ PROJECT_DIR = BACKEND_DIR.parent
 class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
-        # Baad wali file pehle wali ko override karti hai
+        # Later files override earlier ones
         env_file=(PROJECT_DIR / ".env", BACKEND_DIR / ".env"),
-        # utf-8-sig: PowerShell ka likha BOM wala .env bhi sahi padha jayega
+        # utf-8-sig: a .env written by PowerShell with a BOM is still read correctly
         env_file_encoding="utf-8-sig",
         extra="ignore",
     )
@@ -25,14 +25,14 @@ class Settings(BaseSettings):
     app_name: str = "Autonomous ML Platform"
     environment: Literal["development", "test", "production"] = "development"
 
-    # Database (sync psycopg 3 driver — Windows ProactorEventLoop issue se bachne ke liye)
+    # Database (sync psycopg 3 driver, which avoids the Windows ProactorEventLoop issue)
     database_url: str = Field(..., description="postgresql+psycopg://user:pass@localhost:5432/db")
 
     # Auth
     secret_key: SecretStr = Field(..., min_length=32)
     access_token_minutes: int = 15
     refresh_token_days: int = 30
-    cookie_secure: bool = False  # production (HTTPS) me True
+    cookie_secure: bool = False  # True in production (HTTPS)
 
     # LLM providers (configurable)
     groq_api_key: SecretStr | None = None
@@ -60,7 +60,7 @@ class Settings(BaseSettings):
 
     @property
     def psycopg_conninfo(self) -> str:
-        """LangGraph checkpointer ke liye plain libpq URL."""
+        """Plain libpq URL for the LangGraph checkpointer."""
         return self.database_url.replace("postgresql+psycopg://", "postgresql://", 1)
 
     @property

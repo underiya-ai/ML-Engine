@@ -6,14 +6,14 @@ async function loadProfile(accessToken) {
   const me = await api.me();
   useAuthStore.getState().setSession({ accessToken, user: me.user, memberships: me.memberships });
 
-  // Active organization valid nahi to pehli wali
+  // Fall back to the first organization if the active one is no longer valid
   const { organizationId, setOrganization } = useAppStore.getState();
   if (!me.memberships.some((m) => m.organization_id === organizationId)) {
     setOrganization(me.memberships[0]?.organization_id ?? null);
   }
 }
 
-// App khulte hi: refresh cookie se session wapas lao
+// On app start: restore the session from the refresh cookie
 export async function bootstrapSession() {
   try {
     const data = await refreshSession();

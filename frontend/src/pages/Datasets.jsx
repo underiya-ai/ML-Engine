@@ -2,14 +2,15 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
-import { useCan, useDatasets } from "../hooks";
-import { Card, DataTable, Empty, ErrorBox, Loader, PageHeader } from "../components/ui";
+import { useCan, useDatasets, useVersions } from "../hooks";
+import { Badge, Card, DataTable, Empty, ErrorBox, Loader, PageHeader } from "../components/ui";
 
 const formatSize = (bytes) =>
   bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
 
 export default function Datasets() {
   const { datasets, selected, setSelected, isLoading, error } = useDatasets();
+  const { versions, number: version, setVersion } = useVersions(selected);
   const canWrite = useCan("dataset:write");
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -30,9 +31,9 @@ export default function Datasets() {
   });
 
   const preview = useQuery({
-    queryKey: ["preview", selected?.id],
-    queryFn: () => api.preview(selected.id, 20),
-    enabled: !!selected,
+    queryKey: ["preview", selected?.id, version],
+    queryFn: () => api.versionPreview(selected.id, version, 20),
+    enabled: !!selected && !!version,
   });
 
   const onFiles = (files) => {
@@ -76,10 +77,20 @@ export default function Datasets() {
           <ErrorBox error={upload.error?.message} />
           {upload.isSuccess && (
             <div className="success-box">
-              ✔ Uploaded <strong>{upload.data.name}</strong>.{" "}
+              ✔ Uploaded <strong>{upload.data.name}</strong> as v1 (encoding {upload.data.version.encoding}).{" "}
               <button className="link" onClick={() => navigate("/eda")}>
                 Open Automatic EDA →
               </button>
+            </div>
+          )}
+          {upload.data?.duplicate_of && (
+            <div className="info-box">
+              ℹ This file is identical (same SHA-256) to{" "}
+              <strong>
+                {datasets.find((d) => d.id === upload.data.duplicate_of.dataset_id)?.name ?? "another dataset"} v
+                {upload.data.duplicate_of.version}
+              </strong>{" "}
+              in this workspace. It was still uploaded; delete one if you do not need both.
             </div>
           )}
         </Card>
@@ -101,6 +112,7 @@ export default function Datasets() {
               >
                 <strong className="truncate">{d.name}</strong>
                 <span className="muted text-xs">
+                  {d.latest_version > 1 ? `${d.latest_version} versions · ` : ""}
                   {formatSize(d.size_bytes)}
                   {d.rows ? ` · ${d.rows.toLocaleString()} rows` : ""}
                   {d.columns ? ` · ${d.columns} cols` : ""}
@@ -112,21 +124,22 @@ export default function Datasets() {
         )}
       </Card>
 
+      {selected && versions.length > 0 && (
+        <Versions dataset={selected} versions={versions} active={version} onUse={setVersion} />
+      )}
+
       {selected && (
         <Card
-          title={`Preview: ${selected.name}`}
+          title={`Preview: ${selected.name} (v${version ?? "?"})`}
           subtitle="First 20 rows"
           actions={
             <div className="flex gap-2">
-              <button className="button secondary" onClick={() => api.downloadDataset(selected.id, selected.name)}>
-                Download CSV
-              </button>
               {canWrite && (
                 <button
                   className="button danger"
                   disabled={remove.isPending}
                   onClick={() => {
-                    if (window.confirm(`Delete "${selected.name}" and all its pipeline outputs? This cannot be undone.`)) {
+                    if (window.confirm(`Delete "${selected.name}" with all its versions, saved analyses and pipeline runs? This cannot be undone.`)) {
                       remove.mutate(selected.id);
                     }
                   }}
@@ -143,5 +156,127 @@ export default function Datasets() {
         </Card>
       )}
     </>
+  );
+}
+
+const SOURCE_TONE = { upload: "blue", workflow: "violet" };
+
+function Versions({ dataset, versions, active, onUse }) {
+  const [a, setA] = useState(1);
+  const [b, setB] = useState(dataset.latest_version);
+  const compare = useMutation({ mutationFn: () => api.compareVersions(dataset.id, a, b) });
+  const stem = dataset.name.replace(/\.[^.]+$/, "");
+  const byId = Object.fromEntries(versions.map((v) => [v.id, v]));
+
+  return (
+    <Card
+      title={`Versions of ${dataset.name}`}
+      subtitle="Every version is an immutable snapshot. v1 is your original file; pipeline stages add new versions."
+    >
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Version</th>
+              <th>Made from</th>
+              <th>Source</th>
+              <th>Rows × cols</th>
+              <th>Size</th>
+              <th>Created</th>
+              <th>Download</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {[...versions].reverse().map((v) => (
+              <tr key={v.id} className={v.version === active ? "row-selected" : ""}>
+                <td>
+                  <strong>v{v.version}</strong> · {v.label}
+                </td>
+                <td>{v.parent_version_id ? `v${byId[v.parent_version_id]?.version ?? "?"}` : "—"}</td>
+                <td>
+                  <Badge tone={SOURCE_TONE[v.source]}>{v.source}</Badge> <span className="muted">{v.format}</span>
+                </td>
+                <td>
+                  {v.rows === null ? "?" : v.rows.toLocaleString()} × {v.columns ?? "?"}
+                </td>
+                <td>{formatSize(v.size_bytes)}</td>
+                <td className="muted">{new Date(v.created_at).toLocaleString()}</td>
+                <td className="whitespace-nowrap">
+                  {["csv", "parquet"].map((format) => (
+                    <button
+                      key={format}
+                      className="link mr-2"
+                      onClick={() =>
+                        api.downloadVersion(dataset.id, v.version, format, `${stem}_v${v.version}_${v.label}.${format}`)
+                      }
+                    >
+                      {format.toUpperCase()}
+                    </button>
+                  ))}
+                </td>
+                <td>
+                  {v.version === active ? (
+                    <span className="muted text-xs">in use</span>
+                  ) : (
+                    <button className="link" onClick={() => onUse(v.version)}>
+                      Use
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {versions.length > 1 && (
+        <div className="mt-4 flex flex-wrap items-end gap-2">
+          {[["Compare", a, setA], ["with", b, setB]].map(([label, value, set]) => (
+            <label key={label} className="field inline">
+              <span>{label}</span>
+              <select value={value} onChange={(e) => set(Number(e.target.value))}>
+                {versions.map((v) => (
+                  <option key={v.version} value={v.version}>
+                    v{v.version} · {v.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          <button className="button secondary" disabled={a === b || compare.isPending} onClick={() => compare.mutate()}>
+            Compare
+          </button>
+        </div>
+      )}
+      <ErrorBox error={compare.error?.message} />
+      {compare.data && <VersionDiff diff={compare.data} />}
+    </Card>
+  );
+}
+
+function VersionDiff({ diff }) {
+  const rows = diff.rows.change;
+  return (
+    <div className="mt-3 grid gap-1 text-sm">
+      {diff.same_content && <div className="info-box">ℹ v{diff.a} and v{diff.b} have identical content.</div>}
+      <p>
+        <strong>Rows:</strong> {diff.rows.a ?? "?"} → {diff.rows.b ?? "?"}
+        {rows !== null && rows !== 0 ? ` (${rows > 0 ? "+" : ""}${rows})` : ""} · <strong>Columns:</strong>{" "}
+        {diff.columns.a} → {diff.columns.b}
+      </p>
+      <p>
+        <strong>Added columns:</strong> {diff.added_columns.length ? diff.added_columns.join(", ") : "none"}
+      </p>
+      <p>
+        <strong>Removed columns:</strong> {diff.removed_columns.length ? diff.removed_columns.join(", ") : "none"}
+      </p>
+      <p>
+        <strong>Type changes:</strong>{" "}
+        {diff.type_changes.length
+          ? diff.type_changes.map((t) => `${t.column} (${t.from} → ${t.to})`).join(", ")
+          : "none"}
+      </p>
+    </div>
   );
 }

@@ -2,6 +2,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from app.services.tabular_io import read_table, write_table
+
 from sklearn.preprocessing import (
     OneHotEncoder,
     OrdinalEncoder,
@@ -19,7 +21,7 @@ def categorical_handling_node(state):
             f"Cleaned dataset not found: {file_path}"
         )
 
-    df = pd.read_csv(file_path)
+    df = read_table(file_path)
 
     original_columns = len(df.columns)
 
@@ -188,12 +190,7 @@ def categorical_handling_node(state):
                 f"is not supported."
             )
 
-    encoded_path = Path(state["output_dir"]) / "encoded.csv"
-
-    df.to_csv(
-        encoded_path,
-        index=False
-    )
+    encoded_path = write_table(df, state["output_dir"], "encoded")
 
     result = {
         "encoded_file_path": str(encoded_path),
@@ -203,7 +200,7 @@ def categorical_handling_node(state):
         "encoded_columns": len(df.columns)
     }
 
-    # Sirf MLState ke keys return karo, warna LangGraph extra keys ko chupchap ignore kar deta hai
+    # Return only MLState keys: LangGraph silently drops keys that are not in the state schema
     return {
         "encoded_file_path": str(encoded_path),
         "categorical_handling_state": result

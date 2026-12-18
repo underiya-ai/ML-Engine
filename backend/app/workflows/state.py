@@ -56,7 +56,8 @@ class SummaryState(BaseModel):
 class MLState(TypedDict):
 
     file_path: str
-    output_dir: str  # is workflow ki files yahan banti hain (original kabhi overwrite nahi)
+    output_dir: str  # this workflow's files are written here (the original is never overwritten)
+    file_encoding: NotRequired[str | None]  # encoding of the input CSV (detected at upload)
     cleaned_file_path: NotRequired[str]
     profile_state: DatasetProfileState
     column_identifier_state: dict

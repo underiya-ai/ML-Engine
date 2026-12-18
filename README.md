@@ -9,7 +9,7 @@ backend/    FastAPI + SQLAlchemy + LangGraph (Python 3.12)
   scripts/    create_db.ps1, import_legacy_uploads.py
   tests/      pytest suite (needs a PostgreSQL test database)
 frontend/   React + Vite + Tailwind + TanStack Query + Zustand + Recharts
-docs/       PROJECT_JOURNEY.md, phases/PHASE_1_DESIGN.md
+docs/       PROJECT_JOURNEY.md, phases/PHASE_1_DESIGN.md, phases/PHASE_2_DESIGN.md
 ```
 
 Runs on Windows with no Docker or WSL.
@@ -102,15 +102,16 @@ cd backend
 python -m pytest
 ```
 
-LLM agents are replaced by deterministic fakes, so the tests cost nothing and run offline. They cover authentication, refresh-token rotation and reuse detection, tenant isolation, roles, uploads, EDA, and a workflow that pauses for approval, survives a restart, and then completes.
+LLM agents are replaced by deterministic fakes, so the tests cost nothing and run offline. They cover authentication, refresh-token rotation and reuse detection, tenant isolation, roles, uploads, EDA, and a workflow that pauses for approval, survives a restart, and then completes. Phase 2 adds dataset versions (hashing, encoding detection, duplicates, lineage, Parquet outputs, migration backfill), saved profiles (compute once, refresh, concurrent requests) and every data quality rule.
 
 ## Sections
 
 | Section | What it does | Uses LLM |
 |---|---|---|
-| Datasets | Upload, list, preview, download, delete | No |
+| Datasets | Upload, list, delete; a version history per dataset (v1 = original upload, later versions = pipeline outputs); preview, download as CSV or Parquet, compare two versions | No |
 | Automatic EDA | Overview, rule-based insights, per-column distributions, missing values, correlation heatmap, target analysis | No |
 | AI Insights | Profile Extractor + Summary Agent explanation | Gemini |
+| Data Quality | Rule-based quality report: score, findings by severity, affected rows, fix suggestions, target leakage checks | No |
 | Profile Report | Full YData profiling HTML report | No |
 | ML Pipeline | Profile → column roles → **your approval** → Cleaning → Encoding → Scaling → downloads | Groq + Gemini |
 
@@ -123,10 +124,15 @@ Every route except `/auth/*` and `/health` needs `Authorization: Bearer <token>`
 | Auth | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `GET /auth/me` |
 | Organizations | `GET /organizations`, `GET/POST /organizations/{id}/members`, `PATCH/DELETE /organizations/{id}/members/{user_id}` |
 | Workspaces | `GET/POST /workspaces`, `PATCH/DELETE /workspaces/{id}`, `GET/POST /workspaces/{id}/projects`, `PATCH/DELETE /projects/{id}` |
-| Datasets | `POST /datasets/upload`, `GET /datasets`, `GET/DELETE /datasets/{id}`, `GET /datasets/{id}/preview`, `/download`, `/eda?target=`, `/report`, `POST /datasets/{id}/insights` |
+| Datasets | `POST /datasets/upload`, `GET /datasets`, `GET/DELETE /datasets/{id}` |
+| Versions | `GET /datasets/{id}/versions`, `/versions/compare?a=&b=`, `/versions/{n}`, `/versions/{n}/preview`, `/versions/{n}/download?format=csv\|parquet` |
+| Analyses (saved per version; `version` defaults to the latest) | `GET /datasets/{id}/profile?version=&target=` (EDA), `/quality?version=&target=`, `/report?version=`, `POST /datasets/{id}/insights?version=`, `POST /datasets/{id}/versions/{n}/refresh` |
+| Deprecated | `GET /datasets/{id}/preview`, `/download` (v1), `/eda` |
 | Workflows | `POST /workflows`, `GET /workflows`, `GET /workflows/{id}`, `POST /workflows/{id}/resume`, `GET /workflows/{id}/artifacts/{cleaned\|encoded\|scaled}` |
 
 Errors always have the same shape: `{"error": {"code", "message", "request_id"}}`.
+
+An analysis is computed the first time it is opened for a version and then read from the database. On a large file that first request can take a while (about 11 s for EDA on 211k rows), and a second request for the same analysis while it runs gets `409 profile_in_progress`; the UI retries. Background jobs come in Phase 8; until then, keep the IIS/proxy timeout above one minute.
 
 ## Roles
 

@@ -11,7 +11,7 @@ WORKFLOW_STATUSES = ("running", "awaiting_approval", "completed", "failed")
 
 
 class Workflow(IdMixin, TimestampMixin, Base):
-    """id == LangGraph thread_id. Graph ki state Postgres checkpointer me rehti hai."""
+    """id == LangGraph thread_id. The graph state lives in the Postgres checkpointer."""
 
     __tablename__ = "workflows"
     __table_args__ = (CheckConstraint(f"status IN {WORKFLOW_STATUSES}", name="status_valid"),)
@@ -21,6 +21,10 @@ class Workflow(IdMixin, TimestampMixin, Base):
     )
     workspace_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
     dataset_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
+    # A workflow always runs on one SPECIFIC version (reproducibility)
+    dataset_version_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("dataset_versions.id", ondelete="CASCADE"), index=True
+    )
 
     type: Mapped[str] = mapped_column(String(40), default="tabular_prep")
     status: Mapped[str] = mapped_column(String(30), default="running", index=True)

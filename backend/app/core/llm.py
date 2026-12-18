@@ -1,6 +1,6 @@
 """
-LLM clients. Provider configurable hai aur clients lazily bante hain,
-taaki tests / EDA jaise features API keys ke bina bhi chal sakein.
+LLM clients. The provider is configurable and clients are created lazily,
+so tests and features such as EDA work without API keys.
 """
 
 from functools import lru_cache

@@ -145,3 +145,30 @@ Kaam waise bhi CPU (pandas) aur LLM calls ka hai, isliye async se koi khaas fayd
 ### Ek aur seekh: `ydata-profiling` + naya `setuptools`
 `ydata-profiling` 4.18 abhi bhi `pkg_resources` import karta hai, jo naye `setuptools` (81+) mein nahi hai.
 Isliye `requirements.txt` mein `setuptools<81` pin kiya.
+
+---
+
+## Phase 2: Dataset Management (18 Dec 2026)
+
+Design: [phases/PHASE_2_DESIGN.md](phases/PHASE_2_DESIGN.md)
+
+### Kya bana
+| Kaam | Tool | Kahan |
+|---|---|---|
+| Dataset versions: v1 = original upload (byte-for-byte), har pipeline stage ka naya version, lineage | SQLAlchemy, `SELECT ... FOR UPDATE` | `app/models/dataset.py`, `app/services/versions.py` |
+| Upload pe ek hi pass mein size + SHA-256 + UTF-8 check, duplicate warning | `hashlib`, incremental decoder | `app/services/tabular_io.py` |
+| Encoding detection (Excel ki cp1252 CSV ab chalti hai) | **charset-normalizer** | `app/services/tabular_io.py` |
+| Derived versions Parquet mein (types bache rehte hain, ~3x chhoti file) | **pyarrow** | `write_table()` |
+| Saved profiles: EDA/Quality/Insights/Report ek version pe ek baar compute, DB mein save | `INSERT ... ON CONFLICT`, 409 jab chal raha ho | `app/services/profiles.py` |
+| Data Quality report: 14 rules, severity, affected rows, fix salah, leakage check, score formula | pandas (no LLM) | `app/services/quality.py` |
+| Migration jo purane datasets ka v1 bana deti hai (file move nahi hoti) | **Alembic** | `alembic/versions/20261218_*` |
+| Frontend: sidebar version selector, Versions table, Compare, Data Quality page | React, Zustand | `frontend/src/` |
+| Tests | pytest | `test_versions.py`, `test_profiles.py`, `test_quality.py` (44 total) |
+
+### Measured numbers (211k rows, 47.5 MB CSV)
+Upload 0.7 s; EDA pehli baar 11 s, doosri baar 0.02 s; Quality pehli baar 4.2 s, doosri baar 0.01 s; Parquet export 13.9 MB.
+
+### Seekh
+- `expire_on_commit=False` ki wajah se purana object memory mein reh gaya aur refresh "running" dikhata raha. Result explicit `UPDATE` se likhne pe theek hua.
+- Windows Defender rename ke waqt file lock kar leta hai, isliye `replace_with_retry`.
+

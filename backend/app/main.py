@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import org_id_var, request_id_var, setup_logging, user_id_var
 from app.core.rate_limit import limiter
+from app.services.storage import check_path_budget
 from app.workflows import runtime
 
 
@@ -23,6 +24,7 @@ logger = logging.getLogger("app.request")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     setup_logging()
+    check_path_budget(get_settings().storage_root)
     yield
     runtime.shutdown()
 

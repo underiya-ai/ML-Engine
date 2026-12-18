@@ -142,6 +142,16 @@ def read_table(path: Path | str, *, encoding: str | None = None, nrows: int | No
     return pd.read_csv(path, encoding=encoding, nrows=nrows)
 
 
+def table_columns(path: Path | str, *, encoding: str | None = None) -> list[str]:
+    """Column names only, without loading the data."""
+    path = Path(path)
+    if is_parquet(path):
+        import pyarrow.parquet as pq
+
+        return list(pq.ParquetFile(path).schema_arrow.names)
+    return list(read_table(path, encoding=encoding, nrows=0).columns)
+
+
 def replace_with_retry(src: Path, dst: Path, attempts: int = 5) -> None:
     """
     Atomic rename. Windows Defender locks a new file for a few ms while scanning it,

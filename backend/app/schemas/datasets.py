@@ -75,6 +75,8 @@ class WorkflowListItem(ORMModel):
     status: str
     current_step: str | None
     error: str | None
+    target_column: str | None = None
+    modality: str | None = None
     created_at: datetime
     completed_at: datetime | None
 
@@ -82,7 +84,13 @@ class WorkflowListItem(ORMModel):
 class StartWorkflowRequest(BaseModel):
     dataset_id: uuid.UUID
     version: int | None = Field(default=None, ge=1)  # None -> latest version
+    # Optional: the column to predict. Without it the problem identification agent proposes one.
+    target_column: str | None = Field(default=None, max_length=255)
+    # Optional override of the detected data type (only "tabular" can run in Phase 3)
+    modality: Literal["tabular", "time_series", "text", "image", "graph"] | None = None
 
 
 class ResumeWorkflowRequest(BaseModel):
     selected_columns_to_remove: list[str] = Field(default_factory=list, max_length=5000)
+    # Omit to keep the proposed target; send null for "no target" (unsupervised)
+    target_column: str | None = Field(default=None, max_length=255)

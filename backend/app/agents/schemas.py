@@ -1,0 +1,165 @@
+"""
+Pydantic output models for every Phase 3 agent.
+
+The LLM can only answer with these shapes, and every choice is a fixed Literal: an agent
+can pick *which* allowed operation to apply, never invent a new one. Each model is
+validated twice: by Pydantic (shape) and by the agent's own validate() (columns exist,
+the target is never touched, the method fits the column kind).
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+ProblemType = Literal["classification", "regression", "clustering", "unknown"]
+
+ColumnRole = Literal[
+    "target",
+    "identifier",
+    "numerical_feature",
+    "categorical_feature",
+    "datetime",
+    "text",
+    "boolean",
+    "constant",
+]
+
+
+# --- Data Profiler ---------------------------------------------------------
+
+class ProfileNarrative(BaseModel):
+    """What the LLM writes about the dataset (the numbers come from the saved EDA profile)."""
+
+    summary: str = Field(description="3-5 sentences on what the data is and its overall state")
+    key_findings: list[str] = Field(default_factory=list, max_length=8)
+
+
+# --- Column Roles ----------------------------------------------------------
+
+class ColumnRoleItem(BaseModel):
+    column: str
+    role: ColumnRole
+    confidence: Literal["high", "medium", "low"] = "medium"
+    reason: str = ""
+
+
+class ColumnRoles(BaseModel):
+    columns: list[ColumnRoleItem]
+    warnings: list[str] = Field(default_factory=list)
+
+
+# --- Problem Identification ------------------------------------------------
+
+class TargetCandidate(BaseModel):
+    column: str
+    problem_type: ProblemType
+    reason: str = ""
+
+
+class ProblemIdentification(BaseModel):
+    target_column: str | None = None
+    problem_type: ProblemType = "unknown"
+    candidates: list[TargetCandidate] = Field(default_factory=list, max_length=5)
+    reason: str = ""
+
+
+# --- Missing Values --------------------------------------------------------
+
+MissingStrategy = Literal["median", "mean", "mode", "constant", "drop_rows", "keep"]
+
+
+class MissingValueAction(BaseModel):
+    column: str
+    strategy: MissingStrategy
+    value: str | None = Field(default=None, description="Only for strategy=constant")
+    reason: str = ""
+
+
+class MissingValuePlan(BaseModel):
+    actions: list[MissingValueAction]
+
+
+# --- Outliers --------------------------------------------------------------
+
+OutlierTreatment = Literal["clip_iqr", "log1p", "keep"]
+
+
+class OutlierAction(BaseModel):
+    column: str
+    treatment: OutlierTreatment
+    reason: str = ""
+
+
+class OutlierPlan(BaseModel):
+    actions: list[OutlierAction]
+
+
+# --- Encoding / Scaling ----------------------------------------------------
+
+EncodingMethod = Literal["one_hot", "ordinal", "label", "frequency", "binary", "keep"]
+ScalingMethod = Literal["standard", "robust", "minmax", "maxabs", "keep"]
+
+
+class EncodingAction(BaseModel):
+    column: str
+    method: EncodingMethod
+    reason: str = ""
+
+
+class EncodingPlan(BaseModel):
+    actions: list[EncodingAction]
+
+
+class ScalingAction(BaseModel):
+    column: str
+    method: ScalingMethod
+    reason: str = ""
+
+
+class ScalingPlan(BaseModel):
+    actions: list[ScalingAction]
+
+
+# --- Data Cleaning (composed deterministically, never by an LLM) -----------
+
+class CleaningStep(BaseModel):
+    action: Literal[
+        "drop_column", "drop_duplicates", "standardize_text",
+        "fill_missing", "drop_missing_rows", "handle_outliers", "transform_skewness",
+    ]
+    column: str | None = None
+    method: str | None = None
+    value: str | None = None
+    reason: str = ""
+    source: str = Field(description="Which agent or decision this step comes from")
+
+
+class CleaningPlan(BaseModel):
+    actions: list[CleaningStep]
+
+
+# --- Data Quality (rules only: wraps the saved Phase 2 report) -------------
+
+class QualityFindingBrief(BaseModel):
+    rule: str
+    severity: str
+    column: str | None = None
+    message: str
+
+
+class QualitySummary(BaseModel):
+    score: int
+    critical: int
+    warning: int
+    info: int
+    findings: list[QualityFindingBrief]
+
+
+# --- Review (human decision, recorded like an agent) -----------------------
+
+class ReviewDecision(BaseModel):
+    columns_to_remove: list[str]
+    target_column: str | None
+    problem_type: ProblemType
+    target_changed_by_user: bool

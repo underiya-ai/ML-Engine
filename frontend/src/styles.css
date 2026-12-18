@@ -70,6 +70,7 @@
   .badge-blue { @apply bg-brand-50 text-brand-700; }
   .badge-violet { @apply bg-violet-50 text-violet-700; }
   .badge-aqua { @apply bg-teal-50 text-teal-700; }
+  .badge-amber { @apply bg-amber-50 text-amber-800; }
   .level { @apply inline-flex min-w-22 items-center gap-1 text-xs font-semibold uppercase; }
   .level-critical { @apply text-critical; }
   .level-warning { @apply text-warning; }
@@ -131,7 +132,7 @@
   .hm-gradient { @apply h-2.5 w-45 rounded-full bg-linear-to-r from-[rgb(196,40,41)] via-[rgb(239,239,239)] to-[rgb(23,87,172)]; }
 
   /* Pipeline */
-  .stepper { @apply m-0 grid list-none grid-cols-1 gap-2 p-0 md:grid-cols-5; }
+  .stepper { @apply m-0 grid list-none grid-cols-1 gap-2 p-0 md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]; }
   .step { @apply flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5; }
   .step small { @apply block text-[11px] text-ink-2; }
   .step-dot { @apply grid size-6 flex-none place-items-center rounded-full bg-slate-100 text-xs font-semibold text-ink-2; }
@@ -142,6 +143,9 @@
   .step-running .step-dot { @apply animate-pulse bg-brand-50 text-brand-600; }
   .approval-card { @apply border-brand-500; }
   .approval-actions { @apply mt-3.5 flex items-center justify-between; }
+  .target-pick { @apply mb-3.5 grid gap-3 md:grid-cols-[minmax(220px,320px)_1fr]; }
+  .timeline-row { @apply cursor-pointer hover:bg-slate-50; }
+  .timeline-detail td { @apply whitespace-normal bg-slate-50; }
   .json-view { @apply mt-3; }
   .json-view pre { @apply max-h-90 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs; }
 }

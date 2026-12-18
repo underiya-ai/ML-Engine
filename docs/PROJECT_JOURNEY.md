@@ -172,3 +172,25 @@ Upload 0.7 s; EDA pehli baar 11 s, doosri baar 0.02 s; Quality pehli baar 4.2 s,
 - `expire_on_commit=False` ki wajah se purana object memory mein reh gaya aur refresh "running" dikhata raha. Result explicit `UPDATE` se likhne pe theek hua.
 - Windows Defender rename ke waqt file lock kar leta hai, isliye `replace_with_retry`.
 
+## Phase 3: Agent Architecture (18 Dec 2026)
+
+Design: [phases/PHASE_3_DESIGN.md](phases/PHASE_3_DESIGN.md)
+
+### Kya bana
+| Kaam | Tool | Kahan |
+|---|---|---|
+| Master Orchestrator: modality router (rules + evidence) → specialist subgraph → final report | LangGraph parent graph + conditional edge | `app/agents/orchestrator/` |
+| Tabular Lead Agent: 9 sub-agents + review + 3 executors, missing values ∥ outliers parallel | LangGraph subgraph (fan-out / join) | `app/agents/tabular/` |
+| Agent contract: analyze → LLM plan → Pydantic → repair → fallback → validate | `AgentSpec`, `run_agent()` | `app/agents/base.py` |
+| LLM gateway: timeout, 429/5xx retry + backoff, Groq ↔ Gemini fallback, one repair | `complete_json()` | `app/core/llm.py` |
+| Target guard: target kabhi drop/fill/encode/scale nahi hota | deterministic rules | `app/agents/guards.py` |
+| Agent history table (source, model, attempts, duration, rejected) | SQLAlchemy + Alembic | `app/models/agent_run.py` |
+| Graph registry: purane `tabular_prep` runs purane graph pe, naye `ml_workflow` | runtime | `app/workflows/runtime.py` |
+| UI: target dropdown, review (target + columns), routing card, agent timeline | React | `frontend/src/pages/Pipeline.jsx` |
+| Tests | pytest, hostile fake LLM | `test_agents.py`, `test_orchestrator.py` (63 total) |
+
+### Seekh
+- Pehle cleaning/encoding/scaling ke LLM plans validate hi nahi hote the; executor anjaan actions chupchaap chhod deta tha. Ab har item Pydantic + semantic validation se guzarta hai, aur reject hua item reason ke saath record hota hai.
+- LangGraph subgraph apni state parent ko tabhi deta hai jab woh khatam ho. Review pe ruki ya fail hui run ke outputs dekhne ke liye `get_state(subgraphs=True)` chahiye.
+- Live run ne do cheezein pakdi jo tests nahi pakad sakte the: Gemini profiler 139 s le raha tha, aur lamba storage path Windows ki 260 character limit todta tha.
+

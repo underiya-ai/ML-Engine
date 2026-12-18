@@ -31,12 +31,16 @@ def _workflow(db, ctx, workflow_id: uuid.UUID):
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def start_workflow(body: StartWorkflowRequest, request: Request, ctx: Writer, db: DbSession):
-    """Profile → Summary → Column roles, then pauses for approval. version None -> latest."""
+    """
+    Orchestrator: modality router → Tabular Lead Agent (profiler, quality, column roles,
+    problem identification), then pauses for review. version None -> latest.
+    """
     dataset = DatasetRepository(db, ctx).get_in_workspace(body.dataset_id)
     if dataset is None:
         raise NotFound("Dataset")
     version = dataset_service.get_version(db, ctx, dataset, body.version)
-    workflow = workflow_service.start(db, ctx, dataset, version, client_ip(request))
+    workflow = workflow_service.start(db, ctx, dataset, version, client_ip(request),
+                                      target_column=body.target_column, modality=body.modality)
     return workflow_service.snapshot(db, workflow)
 
 
@@ -59,11 +63,21 @@ def get_workflow(workflow_id: uuid.UUID, ctx: Reader, db: DbSession):
 def resume_workflow(
     workflow_id: uuid.UUID, body: ResumeWorkflowRequest, request: Request, ctx: Approver, db: DbSession
 ):
-    """Continues with the user's column approval: Cleaning → Encoding → Scaling."""
+    """
+    Continues with the user's review: target column + columns to remove, then
+    missing values + outliers (parallel) → cleaning → encoding → scaling.
+    """
+    extra = {"target_column": body.target_column} if "target_column" in body.model_fields_set else {}
     workflow = workflow_service.resume(
-        db, ctx, _workflow(db, ctx, workflow_id), body.selected_columns_to_remove, client_ip(request)
+        db, ctx, _workflow(db, ctx, workflow_id), body.selected_columns_to_remove, client_ip(request), **extra
     )
     return workflow_service.snapshot(db, workflow)
+
+
+@router.get("/{workflow_id}/agents")
+def list_agent_runs(workflow_id: uuid.UUID, ctx: Reader, db: DbSession):
+    """Every agent execution of the workflow, oldest first (retries and resumes included)."""
+    return workflow_service.agent_runs(db, _workflow(db, ctx, workflow_id))
 
 
 @router.get("/{workflow_id}/artifacts/{stage}")

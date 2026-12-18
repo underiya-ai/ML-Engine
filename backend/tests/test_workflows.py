@@ -37,9 +37,10 @@ def test_pipeline_pauses_survives_restart_and_completes(client, register):
     assert resumed.status_code == 200, resumed.text
     done = resumed.json()
     assert done["status"] == "completed", done["error"]
-    assert done["selected_columns_to_remove"] == ["PassengerId"]
+    assert done["type"] == "ml_workflow" and done["modality"] == "tabular"
+    assert done["review"]["columns_to_remove"] == ["PassengerId"]
     assert done["artifacts"] == ["cleaned", "encoded", "scaled"]
-    assert "cleaned_file_path" not in done["cleaning_state"]  # server paths never leak
+    assert "path" not in str(done["stages"]) and "_file_path" not in str(done)  # server paths never leak
 
     scaled = client.get(f"/api/v1/workflows/{run['id']}/artifacts/scaled", headers=alice.headers())
     assert scaled.status_code == 200
@@ -65,16 +66,38 @@ def test_pipeline_pauses_survives_restart_and_completes(client, register):
 
 
 def test_failed_node_marks_workflow_failed(client, register, monkeypatch):
-    import app.workflows.tabular_prep as graph_module
+    import dataclasses
+
+    import app.agents.tabular.graph as tabular_graph
 
     def boom(state):
-        raise RuntimeError("LLM provider down")
+        raise RuntimeError("quality report unavailable")
 
-    monkeypatch.setattr(graph_module, "summary_agent", boom)
-    runtime.shutdown()
+    broken = dataclasses.replace(tabular_graph.SPECS["data_quality"], analyze=boom)
+    monkeypatch.setitem(tabular_graph.SPECS, "data_quality", broken)
 
     alice = register()
     dataset_id = alice.upload().json()["id"]
     run = client.post("/api/v1/workflows", json={"dataset_id": dataset_id}, headers=alice.headers()).json()
     assert run["status"] == "failed"
-    assert "LLM provider down" in run["error"]
+    assert "quality report unavailable" in run["error"]
+    failed = [r for r in run["agent_runs"] if r["status"] == "failed"]
+    assert [r["agent"] for r in failed] == ["data_quality"]
+
+
+def test_llm_outage_uses_recorded_fallbacks(client, register):
+    """No LLM (the default in tests): the workflow still completes and says so honestly."""
+    alice = register()
+    dataset_id = alice.upload().json()["id"]
+    run = client.post("/api/v1/workflows", json={"dataset_id": dataset_id}, headers=alice.headers()).json()
+    done = client.post(f"/api/v1/workflows/{run['id']}/resume", json={"selected_columns_to_remove": []},
+                       headers=alice.headers()).json()
+    assert done["status"] == "completed", done["error"]
+
+    runs = {r["agent"]: r for r in done["agent_runs"]}
+    for agent in ("data_profiler", "column_roles", "missing_values", "outliers", "encoding", "scaling"):
+        assert runs[agent]["source"] == "fallback", agent
+        assert "LLM disabled" in runs[agent]["fallback_reason"]
+    for step in ("modality_router", "data_quality", "data_cleaning", "cleaning_executor", "final_report"):
+        assert runs[step]["source"] == "rules", step
+    assert done["report"]["fallback_agents"] and done["report"]["llm_agents"] == []

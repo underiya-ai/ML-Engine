@@ -1,6 +1,6 @@
 # Autonomous ML Platform
 
-Upload a CSV, explore it with automatic EDA, get AI insights, and let LangGraph agents clean, encode and scale it, with your approval before any column is removed. Multi-user: every account has its own organization, workspaces and roles, and no organization can see another's data.
+Upload a CSV, explore it with automatic EDA, get AI insights, and run an agent workflow: a master orchestrator detects the kind of data and hands tabular data to a Tabular Lead Agent whose specialist sub-agents plan cleaning, encoding and scaling, with your review of the target and of any column removal. Multi-user: every account has its own organization, workspaces and roles, and no organization can see another's data.
 
 ```
 backend/    FastAPI + SQLAlchemy + LangGraph (Python 3.12)
@@ -9,7 +9,7 @@ backend/    FastAPI + SQLAlchemy + LangGraph (Python 3.12)
   scripts/    create_db.ps1, import_legacy_uploads.py
   tests/      pytest suite (needs a PostgreSQL test database)
 frontend/   React + Vite + Tailwind + TanStack Query + Zustand + Recharts
-docs/       PROJECT_JOURNEY.md, phases/PHASE_1_DESIGN.md, phases/PHASE_2_DESIGN.md
+docs/       PROJECT_JOURNEY.md, phases/PHASE_1_DESIGN.md ... PHASE_3_DESIGN.md
 ```
 
 Runs on Windows with no Docker or WSL.
@@ -40,7 +40,9 @@ The script asks for the `postgres` superuser password, which never leaves your m
 - writes `DATABASE_URL` and a random `SECRET_KEY` into `backend\.env`, saved as UTF-8 without a BOM
 - runs `alembic upgrade head`
 
-LLM keys (`GROQ_API_KEY`, `GOOGLE_API_KEY`) are read from the project-root `.env` or `backend\.env`. See `backend\.env.example` for every setting.
+LLM keys (`GROQ_API_KEY`, `GOOGLE_API_KEY`) are read from the project-root `.env` or `backend\.env`. See `backend\.env.example` for every setting. Without any key the agents still run, using their deterministic fallback policies, and the UI marks them as `fallback`.
+
+Keep `STORAGE_ROOT` short (at most 71 characters, for example `D:\aml-storage`): Windows limits paths to 260 characters unless LongPathsEnabled is on, and the app refuses to start when files could exceed that.
 
 ### 3. Lock PostgreSQL to this machine (recommended)
 
@@ -102,7 +104,7 @@ cd backend
 python -m pytest
 ```
 
-LLM agents are replaced by deterministic fakes, so the tests cost nothing and run offline. They cover authentication, refresh-token rotation and reuse detection, tenant isolation, roles, uploads, EDA, and a workflow that pauses for approval, survives a restart, and then completes. Phase 2 adds dataset versions (hashing, encoding detection, duplicates, lineage, Parquet outputs, migration backfill), saved profiles (compute once, refresh, concurrent requests) and every data quality rule.
+LLM agents are replaced by deterministic fakes, so the tests cost nothing and run offline. They cover authentication, refresh-token rotation and reuse detection, tenant isolation, roles, uploads, EDA, and a workflow that pauses for approval, survives a restart, and then completes. Phase 2 adds dataset versions (hashing, encoding detection, duplicates, lineage, Parquet outputs, migration backfill), saved profiles (compute once, refresh, concurrent requests) and every data quality rule. Phase 3 adds the LLM gateway (retries, repair, provider fallback), agent validation and fallbacks, a hostile LLM that tries to change the target, modality routing (time series, images), the review step with target selection, agent run history, legacy runs, and outputs that stay visible while a run is paused or after it fails.
 
 ## Sections
 
@@ -113,7 +115,7 @@ LLM agents are replaced by deterministic fakes, so the tests cost nothing and ru
 | AI Insights | Profile Extractor + Summary Agent explanation | Gemini |
 | Data Quality | Rule-based quality report: score, findings by severity, affected rows, fix suggestions, target leakage checks | No |
 | Profile Report | Full YData profiling HTML report | No |
-| ML Pipeline | Profile → column roles → **your approval** → Cleaning → Encoding → Scaling → downloads | Groq + Gemini |
+| ML Pipeline | Orchestrator → Tabular Lead Agent: profiler, quality, column roles, problem identification → **your review (target + columns)** → missing values ∥ outliers → cleaning → encoding → scaling → report; agent timeline and downloads | Groq (Gemini as fallback provider) |
 
 ## API (`/api/v1`)
 
@@ -128,7 +130,7 @@ Every route except `/auth/*` and `/health` needs `Authorization: Bearer <token>`
 | Versions | `GET /datasets/{id}/versions`, `/versions/compare?a=&b=`, `/versions/{n}`, `/versions/{n}/preview`, `/versions/{n}/download?format=csv\|parquet` |
 | Analyses (saved per version; `version` defaults to the latest) | `GET /datasets/{id}/profile?version=&target=` (EDA), `/quality?version=&target=`, `/report?version=`, `POST /datasets/{id}/insights?version=`, `POST /datasets/{id}/versions/{n}/refresh` |
 | Deprecated | `GET /datasets/{id}/preview`, `/download` (v1), `/eda` |
-| Workflows | `POST /workflows`, `GET /workflows`, `GET /workflows/{id}`, `POST /workflows/{id}/resume`, `GET /workflows/{id}/artifacts/{cleaned\|encoded\|scaled}` |
+| Workflows | `POST /workflows` (`target_column`, `modality` optional), `GET /workflows`, `GET /workflows/{id}`, `GET /workflows/{id}/agents`, `POST /workflows/{id}/resume` (`selected_columns_to_remove`, `target_column`), `GET /workflows/{id}/artifacts/{cleaned\|encoded\|scaled}` |
 
 Errors always have the same shape: `{"error": {"code", "message", "request_id"}}`.
 

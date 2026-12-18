@@ -131,9 +131,16 @@ export const api = {
   reportHtml: async (id, version) => (await raw(`/datasets/${id}/report${query({ version })}`)).text(),
 
   // workflows
-  startWorkflow: (dataset_id, version) => request("/workflows", json("POST", { dataset_id, version })),
-  resumeWorkflow: (id, selected_columns_to_remove) =>
-    request(`/workflows/${id}/resume`, json("POST", { selected_columns_to_remove })),
+  // target_column: optional; omit it to let the problem identification agent propose one
+  startWorkflow: (dataset_id, version, target_column) =>
+    request("/workflows", json("POST", { dataset_id, version, ...(target_column ? { target_column } : {}) })),
+  // review: { columns, target } (target undefined = keep the proposal, null = no target)
+  resumeWorkflow: (id, { columns, target }) =>
+    request(
+      `/workflows/${id}/resume`,
+      json("POST", { selected_columns_to_remove: columns, ...(target !== undefined ? { target_column: target } : {}) })
+    ),
+  agentRuns: (id) => request(`/workflows/${id}/agents`),
   getWorkflow: (id) => request(`/workflows/${id}`),
   listWorkflows: (datasetId) => request(`/workflows?limit=50${datasetId ? `&dataset_id=${datasetId}` : ""}`),
   downloadArtifact: (id, stage, format = "csv") =>

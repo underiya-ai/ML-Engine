@@ -112,6 +112,15 @@ def fake_llm(monkeypatch):
     monkeypatch.setattr(graph_module, "scaled_plan_node", fake_scaling_plan)
     monkeypatch.setattr(summary_module, "summary_agent", fake_summary)
 
+    # Phase 3 agents call llm.complete_json: by default it is "not configured", so every agent
+    # uses its deterministic fallback. Tests that need LLM answers install a FakeLLM.
+    from app.core import llm
+
+    def no_llm(prompt, model_cls, preferred="groq", sleep=None):
+        raise llm.LLMNotConfigured("LLM disabled in tests")
+
+    monkeypatch.setattr(llm, "complete_json", no_llm)
+
     runtime.shutdown()  # rebuild the graph with the fakes
     yield
     runtime.shutdown()

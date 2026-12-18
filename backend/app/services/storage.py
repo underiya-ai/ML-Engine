@@ -5,6 +5,7 @@ Names on disk are always UUID-based (no trouble with Windows reserved names like
 long paths, or two files with the same name).
 """
 
+import os
 import shutil
 import time
 import uuid
@@ -103,3 +104,35 @@ def get_storage() -> LocalStorage:
     if _storage is None:
         _storage = LocalStorage(get_settings().storage_root)
     return _storage
+
+
+# Longest key the app writes, relative to storage_root:
+# {org}/{workspace}/datasets/{dataset}/workflows/{workflow}/encoded.parquet.part
+LONGEST_KEY = len("/".join(["0" * 36, "0" * 36, "datasets", "0" * 36, "workflows", "0" * 36, "encoded.parquet.part"]))
+WINDOWS_MAX_PATH = 259  # 260 including the terminating NUL
+
+
+def long_paths_enabled() -> bool:
+    if os.name != "nt":
+        return True
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as key:
+            return winreg.QueryValueEx(key, "LongPathsEnabled")[0] == 1
+    except OSError:
+        return False
+
+
+def check_path_budget(root: Path) -> None:
+    """
+    Windows refuses paths over 260 characters unless long paths are enabled. Fail at startup
+    with a clear message instead of failing later inside a pipeline.
+    """
+    needed = len(str(Path(root).resolve())) + 1 + LONGEST_KEY
+    if needed > WINDOWS_MAX_PATH and not long_paths_enabled():
+        raise RuntimeError(
+            f"STORAGE_ROOT is too long for Windows paths: files would need {needed} characters "
+            f"(limit {WINDOWS_MAX_PATH}). Use a root of at most {WINDOWS_MAX_PATH - 1 - LONGEST_KEY} "
+            f"characters (for example D:\\aml-storage) or enable LongPathsEnabled."
+        )

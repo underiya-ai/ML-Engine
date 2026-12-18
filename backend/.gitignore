@@ -1,6 +1,7 @@
 # Environment variables
 .env
 .env.*
+!.env.example
 
 # Python virtual environment
 env/
@@ -22,3 +23,8 @@ uploads/
 __pycache__/
 *.pyc
 .env
+# Runtime data
+storage/
+logs/
+.venv/
+.pytest_cache/

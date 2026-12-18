@@ -1,0 +1,72 @@
+import uuid
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi.responses import FileResponse
+
+from app.api.deps import DbSession, client_ip, require
+from app.core.errors import NotFound
+from app.repositories.tenant import DatasetRepository, TenantContext, WorkflowRepository
+from app.schemas.common import Page
+from app.schemas.datasets import ResumeWorkflowRequest, StartWorkflowRequest, WorkflowListItem
+from app.services import workflows as workflow_service
+
+
+router = APIRouter(prefix="/workflows", tags=["Workflows"])
+
+Reader = Annotated[TenantContext, Depends(require("workflow:read"))]
+Writer = Annotated[TenantContext, Depends(require("workflow:write"))]
+Approver = Annotated[TenantContext, Depends(require("workflow:approve"))]
+
+
+def _workflow(db, ctx, workflow_id: uuid.UUID):
+    workflow = WorkflowRepository(db, ctx).get_in_workspace(workflow_id)
+    if workflow is None:
+        raise NotFound("Workflow")
+    return workflow
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+def start_workflow(body: StartWorkflowRequest, request: Request, ctx: Writer, db: DbSession):
+    """Profile → Summary → Column roles, phir approval pe rukta hai."""
+    dataset = DatasetRepository(db, ctx).get_in_workspace(body.dataset_id)
+    if dataset is None:
+        raise NotFound("Dataset")
+    workflow = workflow_service.start(db, ctx, dataset, client_ip(request))
+    return workflow_service.snapshot(workflow)
+
+
+@router.get("", response_model=Page[WorkflowListItem])
+def list_workflows(
+    ctx: Reader, db: DbSession,
+    dataset_id: uuid.UUID | None = None,
+    limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+):
+    items, total = WorkflowRepository(db, ctx).list(limit, offset, dataset_id)
+    return Page(items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/{workflow_id}")
+def get_workflow(workflow_id: uuid.UUID, ctx: Reader, db: DbSession):
+    return workflow_service.snapshot(_workflow(db, ctx, workflow_id))
+
+
+@router.post("/{workflow_id}/resume")
+def resume_workflow(
+    workflow_id: uuid.UUID, body: ResumeWorkflowRequest, request: Request, ctx: Approver, db: DbSession
+):
+    """User ki column approval ke saath: Cleaning → Encoding → Scaling."""
+    workflow = workflow_service.resume(
+        db, ctx, _workflow(db, ctx, workflow_id), body.selected_columns_to_remove, client_ip(request)
+    )
+    return workflow_service.snapshot(workflow)
+
+
+@router.get("/{workflow_id}/artifacts/{stage}")
+def download_artifact(workflow_id: uuid.UUID, stage: str, ctx: Reader, db: DbSession):
+    """stage = cleaned | encoded | scaled"""
+    path = workflow_service.artifact_path(_workflow(db, ctx, workflow_id), stage)
+    if not path or not Path(path).exists():
+        raise NotFound("Artifact")
+    return FileResponse(path, media_type="text/csv", filename=f"{stage}.csv")

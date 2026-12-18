@@ -1,0 +1,147 @@
+@import "tailwindcss";
+
+/* Design tokens (chart palette ke saath match) */
+@theme {
+  --font-sans: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  --color-brand-50: #eaf3fd;
+  --color-brand-100: #cce3fd;
+  --color-brand-300: #6aabf1;
+  --color-brand-500: #257de0;
+  --color-brand-600: #1b64be;
+  --color-brand-700: #1757ac;
+  --color-ink: #191919;
+  --color-ink-2: #666666;
+  --color-critical: #dc3c3d;
+  --color-warning: #b77900;
+  --color-good: #006c10;
+}
+
+@layer base {
+  html { @apply bg-slate-50 text-[14px] leading-normal text-ink antialiased; }
+  h1 { @apply text-2xl font-semibold; }
+  h2 { @apply text-base font-semibold; }
+  h3 { @apply mt-5 mb-2 text-xs font-semibold uppercase tracking-wider text-ink-2; }
+  p { @apply mb-2; }
+  select { @apply w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5; }
+  button { @apply cursor-pointer disabled:cursor-not-allowed; }
+}
+
+/* Reusable components (Tailwind utilities se bane) */
+@layer components {
+  .muted { @apply text-ink-2; }
+  .link, .link-button { @apply cursor-pointer border-0 bg-transparent p-0 font-medium text-brand-600 hover:underline; }
+
+  /* Layout */
+  .sidebar { @apply flex flex-col gap-5 bg-gray-900 px-3.5 py-5 text-gray-200 lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto; }
+  .nav-link { @apply flex flex-col rounded-lg px-3 py-2 text-gray-300 no-underline hover:bg-gray-800; }
+  .nav-link small { @apply text-xs text-gray-400; }
+  .nav-link.active { @apply bg-[#1e3a5f] text-white; }
+  .nav-link.active small { @apply text-brand-100; }
+  .page-header { @apply flex flex-wrap items-end justify-between gap-5; }
+  .page-header p { @apply mt-1 mb-0 max-w-3xl text-ink-2; }
+  .page-actions { @apply flex items-end gap-2; }
+
+  /* Form controls */
+  .field { @apply flex flex-col gap-1; }
+  .field > span { @apply text-xs text-ink-2; }
+  .field.inline { @apply min-w-52; }
+  .field.dark > span { @apply text-gray-400; }
+  .field.dark select { @apply border-gray-700 bg-gray-800 text-gray-100; }
+  .input { @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100; }
+  .full { @apply w-full; }
+  .button { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-brand-500 bg-brand-500 px-4 py-2 font-medium text-white no-underline hover:bg-brand-600 disabled:opacity-55; }
+  .button.secondary { @apply border-slate-300 bg-white text-ink hover:bg-slate-100; }
+  .button.danger { @apply border-red-200 bg-white text-red-700 hover:bg-red-50; }
+
+  /* Cards & stats */
+  .card { @apply min-w-0 rounded-xl border border-slate-200 bg-white px-5 py-4.5; }
+  .card-head { @apply mb-3.5 flex items-start justify-between gap-3; }
+  .card-head p { @apply mt-0.5 mb-0 text-[13px]; }
+  .grid-2 { @apply grid grid-cols-1 gap-4.5 lg:grid-cols-2; }
+  .stat-grid { @apply grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3; }
+  .stat { @apply flex flex-col rounded-xl border border-slate-200 bg-white px-3.5 py-3; }
+  .card .stat { @apply bg-slate-50; }
+  .stat-label, .stat-note { @apply text-xs text-ink-2; }
+  .stat-value { @apply text-[22px] font-semibold tabular-nums; }
+  .tile { @apply flex cursor-pointer flex-col gap-0.5 rounded-lg border border-slate-200 bg-white px-3.5 py-3 hover:border-brand-500; }
+  .tile.active { @apply border-brand-500 bg-brand-50; }
+
+  .badge { @apply inline-block whitespace-nowrap rounded-full bg-slate-100 px-2 py-px text-xs font-medium text-slate-700; }
+  .badge-blue { @apply bg-brand-50 text-brand-700; }
+  .badge-violet { @apply bg-violet-50 text-violet-700; }
+  .badge-aqua { @apply bg-teal-50 text-teal-700; }
+  .level { @apply inline-flex min-w-22 items-center gap-1 text-xs font-semibold uppercase; }
+  .level-critical { @apply text-critical; }
+  .level-warning { @apply text-warning; }
+  .level-info { @apply text-brand-600; }
+  .level-good { @apply text-good; }
+
+  /* Feedback */
+  .loader { @apply flex items-center gap-2.5 py-3.5 text-ink-2; }
+  .spinner { @apply size-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-500; }
+  .error-box { @apply mt-1 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-red-900; }
+  .info-box { @apply mt-1 rounded-lg border border-brand-100 bg-brand-50 px-3.5 py-2.5 text-[#0f4a96]; }
+  .success-box { @apply mt-3 rounded-lg border border-green-200 bg-green-50 px-3.5 py-2.5 text-good; }
+  .empty { @apply rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center text-ink-2; }
+
+  /* Tables */
+  .table-wrap { @apply overflow-auto rounded-lg border border-slate-200; }
+  .table-wrap table { @apply w-full border-collapse text-[13px]; }
+  .table-wrap th { @apply sticky top-0 z-1 bg-slate-50 font-semibold text-ink-2; }
+  .table-wrap th, .table-wrap td { @apply max-w-90 overflow-hidden text-ellipsis whitespace-nowrap border-b border-slate-200 px-2.5 py-1.5 text-left; }
+  .table-wrap td.muted { @apply min-w-60 whitespace-normal; }
+  .table-wrap tr:last-child td { @apply border-b-0; }
+  .null-cell { @apply text-slate-400; }
+  .row-selected td { @apply bg-red-50; }
+
+  /* Tabs */
+  .tabs { @apply flex flex-wrap gap-1 border-b border-slate-200; }
+  .tab { @apply -mb-px border-0 border-b-2 border-transparent bg-transparent px-3.5 py-2 font-medium text-ink-2 hover:text-ink; }
+  .tab.active { @apply border-brand-500 text-brand-600; }
+  .tab-count { @apply ml-1.5 rounded-full bg-slate-100 px-1.5 text-[11px] text-ink-2; }
+
+  /* Datasets */
+  .dropzone { @apply flex cursor-pointer flex-col gap-1 rounded-xl border-2 border-dashed border-slate-300 p-9 text-center transition hover:border-brand-500 hover:bg-brand-50; }
+  .dropzone.dragging { @apply border-brand-500 bg-brand-50; }
+
+  /* EDA */
+  .insight-list { @apply m-0 flex list-none flex-col p-0; }
+  .insight-list li { @apply flex gap-3 border-b border-slate-200 py-2.5 last:border-b-0; }
+  .insight-list p { @apply mt-0.5 mb-0 text-ink-2; }
+  .columns-layout { @apply grid grid-cols-1 items-start gap-4.5 lg:grid-cols-[280px_minmax(0,1fr)]; }
+  .column-list-card { @apply p-3 lg:sticky lg:top-4; }
+  .column-list { @apply mt-2.5 flex max-h-[70vh] flex-col gap-0.5 overflow-auto; }
+  .column-item { @apply flex items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2 py-1.5 text-left hover:bg-slate-100; }
+  .column-item > span:first-child { @apply truncate; }
+  .column-item.active { @apply bg-brand-50; }
+  .bullets { @apply m-0 list-disc pl-4.5; }
+  .bullets li { @apply mb-1.5; }
+  .chart-tooltip { @apply flex flex-col rounded-md bg-ink px-2.5 py-1.5 text-xs text-white shadow-lg; }
+
+  .heatmap-wrap { @apply flex flex-col gap-2.5; }
+  .heatmap-readout { @apply min-h-5.5; }
+  .heatmap-scroll { @apply overflow-auto; }
+  .heatmap { @apply w-auto border-separate border-spacing-0.5; }
+  .heatmap td { @apply cursor-crosshair rounded-[3px] border-0 p-0 text-center text-[10px] tabular-nums; width: var(--cell); height: var(--cell); min-width: var(--cell); }
+  .heatmap th { @apply border-0 bg-transparent text-[11px] font-medium; }
+  .heatmap .hm-row { @apply max-w-40 truncate pr-1.5 text-right; }
+  .heatmap .hm-col { @apply h-27.5 p-0 align-bottom; width: var(--cell); max-width: var(--cell); }
+  .heatmap .hm-col span { @apply mx-auto block max-h-27.5 overflow-hidden text-ellipsis; writing-mode: vertical-rl; transform: rotate(180deg); }
+  .heatmap-legend { @apply flex items-center gap-2 text-xs text-ink-2; }
+  .hm-gradient { @apply h-2.5 w-45 rounded-full bg-linear-to-r from-[rgb(196,40,41)] via-[rgb(239,239,239)] to-[rgb(23,87,172)]; }
+
+  /* Pipeline */
+  .stepper { @apply m-0 grid list-none grid-cols-1 gap-2 p-0 md:grid-cols-5; }
+  .step { @apply flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5; }
+  .step small { @apply block text-[11px] text-ink-2; }
+  .step-dot { @apply grid size-6 flex-none place-items-center rounded-full bg-slate-100 text-xs font-semibold text-ink-2; }
+  .step-done .step-dot { @apply bg-green-50 text-good; }
+  .step-current { @apply border-brand-500; }
+  .step-current .step-dot { @apply bg-brand-500 text-white; }
+  .step-running { @apply border-brand-500; }
+  .step-running .step-dot { @apply animate-pulse bg-brand-50 text-brand-600; }
+  .approval-card { @apply border-brand-500; }
+  .approval-actions { @apply mt-3.5 flex items-center justify-between; }
+  .json-view { @apply mt-3; }
+  .json-view pre { @apply max-h-90 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs; }
+}

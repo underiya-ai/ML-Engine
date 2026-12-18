@@ -1,27 +1,44 @@
+# Data / ML
 numpy
 pandas
 scipy
 matplotlib
 scikit-learn
 seaborn
-ydata-profiling 
+ydata-profiling
+setuptools<81  # ydata-profiling abhi bhi pkg_resources import karta hai
+polars
+pyarrow
+optuna  # for Hyperparameter optimization
 
-
+# LLM / Agents
 langchain
 langgraph
+langgraph-checkpoint-postgres
 langchain-community
 langchain-groq
 langchain-google-genai
 
+# API
 fastapi
 uvicorn
 python-multipart
+slowapi
 
-polars
-pyarrow
+# Database
+sqlalchemy>=2.0
+alembic
+psycopg[binary]>=3.2
+psycopg-pool
 
+# Auth / config
+pyjwt
+argon2-cffi
+pydantic-settings
+email-validator
 python-dotenv
-jupyter
-pytest
-optuna  # for Hyperparameter optimization
 
+# Dev / tests
+pytest
+httpx
+jupyter

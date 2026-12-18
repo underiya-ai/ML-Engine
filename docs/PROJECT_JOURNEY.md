@@ -1,0 +1,147 @@
+# Project Journey: Autonomous ML Platform
+
+Ye document batata hai ki project ab tak **step-by-step kaise bana**: har chhota kaam, kis file mein, aur kaunsi technology kyun use hui.
+Ye git history (23 commits, 11 Aug 2026 → 23 Aug 2026) aur code padh kar likha gaya hai.
+
+---
+
+## Tech stack jo aapne use kiya
+
+| Kaam | Tool / Library | Kahan use hua |
+|---|---|---|
+| API server | **FastAPI** + **Uvicorn** | `main.py`, `api/*` |
+| File upload | `UploadFile` + **python-multipart** | `service/upload_service.py` |
+| Data handling | **pandas**, **NumPy** | profile, cleaning, encoding, scaling |
+| Auto HTML report | **ydata-profiling** | `service/profiling_service.py` |
+| Agent workflow | **LangGraph** (`StateGraph`, `interrupt`, `MemorySaver`) | `controller/graph.py` |
+| LLM | **LangChain** + **Groq** (`openai/gpt-oss-120b`) + **Gemini** (`gemini-3-flash-preview`) | `utils/llm.py` |
+| Structured output | **Pydantic** models | `schema/state.py` |
+| Encoding / Scaling | **scikit-learn** (`OneHotEncoder`, `OrdinalEncoder`, `LabelEncoder`, `StandardScaler`, `RobustScaler`, `MinMaxScaler`, `MaxAbsScaler`) | categorical + scaling executors |
+| Secrets | **python-dotenv** (`.env` file) | `utils/config.py` |
+
+**Main design idea:** **LLM sirf plan banata hai, Python code us plan ko execute karta hai.**
+Har stage ke do hisse hain: *Plan Agent* (LLM, JSON deta hai) → *Executor* (pandas/sklearn, deterministic).
+Isse LLM kabhi data ko seedha nahi chhoota, aur result reproducible rehta hai.
+
+---
+
+## Timeline: chhote-chhote kaam
+
+### Day 1 (11 Aug): Foundation
+1. **`6a6232b` Initial project setup**: `.gitignore` aur ek starting `main.py` banaya.
+2. **`b3b685b` Upload service**: `service/upload_service.py` banaya.
+   - Sirf `.csv` allow, baaki pe `HTTP 400`.
+   - File ko **1 MB ke chunks** mein `uploads/` folder mein save kiya (`while chunk := await file.read(1024*1024)`), taaki badi file RAM na bhar de.
+   - `Agents/`, `service/`, `tools/` folders aur `requirements.txt` banaye.
+3. **`fb0232b` Profiling service**: `service/profiling_service.py`: **ydata-profiling** se poori HTML report (`ProfileReport(df, explorative=True)`), jo `uploads/reports/` mein save hoti hai. Pehla `api/file_api.py` bhi bana.
+
+### Day 2–3 (12–13 Aug): Apna Profile Extractor
+4. **`2e64120`** `schema/state.py` + `service/profile_extractor.py` banaye.
+   ydata ki HTML report LLM ko nahi di ja sakti, isliye aapne **khud ka structured profile** banaya:
+   rows/columns, dtypes, numerical vs categorical columns, missing count + %, unique values, duplicates.
+5. **`a3b7a8d` Structure fix**: sab kuch `backend/` folder mein shift kiya, `backend/main.py` bana, root ka `main.py` hataya.
+6. **`95619e6`** Profile extractor mein add kiya:
+   - **Statistics**: mean, median, min, max, std, q25, q75
+   - **Skewness**
+   - **Outliers (IQR method)**: `Q1 − 1.5·IQR` se `Q3 + 1.5·IQR` ke bahar wali values
+   - **Pearson correlation** pairs
+   - **Alerts**: >50% / >10% missing, high skew, duplicates
+   - `safe_number()`: numpy values ko JSON-safe banana (NaN → `None`)
+   - Pehla LLM prompt: `prompts/summary_agent_prompt.py`
+
+### Day 4 (14 Aug): Agents + LangGraph
+7. **`9798dd1`, `36fefa6`**: `Agents/summary_agent.py`, `Agents/profile_extractor_agent.py`, `Agents/profiling_report_agent.py`.
+   `utils/config.py` (`.env` se `GROQ_API_KEY`, `GOOGLE_API_KEY`) aur `utils/llm.py` (Groq + Gemini clients).
+8. **Summary Agent**: Gemini ko `with_structured_output(SummaryState)` diya, taaki answer hamesha fixed Pydantic format mein aaye (dataset summary, data quality, outlier/missing/correlation insights, cleaning recommendations).
+9. **`d13e209`**: **`controller/graph.py`**: pehla **LangGraph `StateGraph`** bana. `MLState` (TypedDict) poore pipeline ki shared memory hai. Report ke liye alag route `api/profile_report_api.py` (`/reports/{report_name}`): report pehle se ho to wahi do, warna generate karo.
+10. **`928877b`, `c4aa818`**: report API polish + **Cleaning Agent** (`Agents/cleaning_agent.py`, `prompts/cleaning_prompt.py`). LLM sirf allowed actions mein se choose karta hai (`fill_missing`, `handle_outliers`, `transform_skewness`, …), Pydantic `Literal` se validate.
+
+### Day 5 (15 Aug): Cleaning execution
+11. **`0a6fc0f`**: **`service/cleaning_service.py`** + `Agents/cleaning_executor_node.py`. Plan ke har action ko pandas se execute kiya:
+    - fill missing (mean/median/mode/constant), drop duplicates, drop missing rows
+    - dtype convert (numeric/datetime), text strip
+    - outliers → **IQR clip**, skewness → **log1p** (sirf non-negative values pe)
+    - Har change aur warning ka record, cleaned file `uploads/cleaned/` mein
+12. **`0481784`**: Groq ke saath structured output ka issue aaya. Fix: Groq se **plain JSON** maanga aur `json.loads` kiya.
+
+### Day 6–7 (16–17 Aug): Column roles + Human-in-the-loop
+13. **`c221d73`**: **Column Identifier Agent**: har column ka *role* (identifier, entity_identifier, numerical_feature, categorical_feature, datetime, text, boolean, constant) + confidence + reason. Important rule: "high cardinality ka matlab ID nahi hota", "numeric dtype ka matlab numeric feature nahi hota".
+14. **`ff364ba`**: Cleaning prompt ko roles ke hisaab se update kiya: identifiers pe outlier/skew operations nahi, aur **koi column automatically drop nahi**.
+15. **`5c7fe10`**: **Human-in-the-loop**: graph mein `human_column_selection` node, jo LangGraph **`interrupt()`** se ruk jata hai. 2 APIs bani:
+    - `POST /files/upload`: graph chalao, column selection pe ruk jao, `thread_id` return karo
+    - `POST /files/continue`: `Command(resume=selected_columns)` se wahi graph aage chalao
+    - `MemorySaver` checkpointer `thread_id` ke basis pe state yaad rakhta hai.
+16. **`d6e4333`**: cleaning executor fix.
+
+### Day 8–10 (21–23 Aug): Encoding + Scaling
+17. **`459aed0`**: **Categorical Plan Agent** (Gemini): one_hot / ordinal / label / frequency / binary / keep, rules ke saath (low cardinality → one-hot, high → frequency, ticket jaise codes pe label encoding nahi).
+18. **`37a1343`, `bbff0fe`**: **Categorical Handling executor**: sklearn encoders se actual encoding, output `uploads/encoded/`.
+19. **`ae8bdf8`**: **Scaling Plan Agent**: standard / robust / minmax / maxabs / keep. Outliers zyada hon to robust; IDs, target, one-hot columns scale nahi.
+20. **`2c56328`**: scaling plan node graph mein joda.
+21. **`8eb7866`**: **Scaling executor** (`service/scaled_executor_service.py`), output `uploads/scaled/`.
+
+**Final graph (aapka):**
+```
+START → profile_extractor → summary_agent → column_identifier → human_column_selection (⏸ interrupt)
+      → cleaning_agent → cleaning_executor → categorical_plan → categorical_handling
+      → scaling_plan → scaling_executor → END
+```
+
+---
+
+## Is rebuild mein kya badla (Dec 2026)
+
+### Bugs fix kiye
+| Bug | Asar | Fix |
+|---|---|---|
+| `scaled_executor_service.py` mein `else:` galat indentation se **`for` loop ka `else`** ban gaya tha | Har run mein ek galat "not supported" warning; agar plan mein 0 actions hon to `NameError` crash | File saaf likhi, `SCALERS` dictionary se |
+| Categorical/scaling executors `changes`, `warnings`… jaise keys return kar rahe the jo `MLState` mein nahi hain | LangGraph unhe chupchap **drop** kar deta tha, isliye encoding/scaling ka report API tak pahunchta hi nahi tha | `categorical_handling_state`, `scaling_state`, `scaled_file_path` state mein add kiye |
+| `/files/continue` sirf cleaning result return karta tha | Encoding/scaling output dikhta nahi tha | Naya `/pipeline/continue` poori state return karta hai |
+| LLM kabhi JSON ko ```` ```json ```` fence mein lapet deta hai | `json.loads` crash | `utils/json_utils.py → parse_llm_json()` |
+| Upload file name pe koi check nahi tha (`../../x.csv`) | Path traversal | `Path(filename).name` + `resolve_dataset()` |
+| `env/` virtualenv ka base Python 3.11 machine se hat chuka hai | `env\Scripts\python` nahi chalta | README mein naya venv banane ka tarika |
+
+### Naya: alag-alag sections
+Pehle upload karte hi poora LLM pipeline chal jata tha. Ab **upload sirf file save karta hai**, aur har feature apna section hai:
+
+| Section (React) | Backend API | LLM? |
+|---|---|---|
+| **Datasets**: upload, list, preview, download | `/api/v1/datasets…` | ❌ |
+| **Automatic EDA**: overview, insights, per-column charts, missing, correlation heatmap, target analysis | `GET /api/v1/eda/{name}?target=` | ❌ (pure pandas, fast) |
+| **AI Insights**: Summary Agent ki plain-language report | `POST /api/v1/insights/{name}` | ✅ Gemini |
+| **Profile Report**: YData HTML report | `GET /api/v1/reports/{name}` | ❌ |
+| **ML Pipeline**: stepper + approval screen + cleaning/encoding/scaling results + downloads | `/api/v1/pipeline/start`, `/continue`, `/{thread_id}` | ✅ |
+
+Frontend stack: **React 18 + Vite + React Router + TanStack Query + Zustand + Recharts** (master prompt ke hisaab se).
+
+---
+
+## Phase 1: Product Foundation (17 Dec 2026)
+
+Design: [phases/PHASE_1_DESIGN.md](phases/PHASE_1_DESIGN.md)
+
+### Kya bana
+| Kaam | Tool | Kahan |
+|---|---|---|
+| Backend restructure: routes, logic, agents, DB alag | (folder design) | `backend/app/` |
+| Settings validation, BOM-safe `.env` | **pydantic-settings** | `app/core/config.py` |
+| Database + migrations | **SQLAlchemy 2.x** (sync) + **psycopg 3** + **Alembic** | `app/models/`, `alembic/` |
+| Password hashing | **Argon2id** (`argon2-cffi`) | `app/core/security.py` |
+| Login tokens | **PyJWT** access token (15 min) + httpOnly refresh cookie (30 din, rotation + reuse detection) | `app/services/auth.py` |
+| Multi-tenancy | `organization_id` har table pe + tenant repositories | `app/repositories/tenant.py`, `app/api/deps.py` |
+| Roles | owner / admin / member / viewer permission map | `app/core/permissions.py` |
+| File storage | `LocalStorage` (UUID paths), baad me S3/Azure | `app/services/storage.py` |
+| Restart-safe approvals | LangGraph **PostgresSaver** (`MemorySaver` hata diya) | `app/workflows/runtime.py` |
+| Audit log + request IDs + JSON logs | `logging`, middleware | `app/services/audit.py`, `app/core/logging.py` |
+| Rate limit (login/register) | **slowapi** | `app/core/rate_limit.py` |
+| Frontend | **Tailwind v4**, login/register, workspace switcher, silent token refresh | `frontend/src/` |
+| Tests | **pytest**, fake LLM planners, alag test DB | `backend/tests/` (23 tests) |
+
+### Ek important seekh: Windows + async Postgres
+psycopg ka async mode Windows ke default event loop (`ProactorEventLoop`) pe nahi chalta.
+Isliye DB access **sync** rakha, aur LangGraph `graph.invoke()` FastAPI ke threadpool mein chalta hai.
+Kaam waise bhi CPU (pandas) aur LLM calls ka hai, isliye async se koi khaas fayda nahi tha.
+
+### Ek aur seekh: `ydata-profiling` + naya `setuptools`
+`ydata-profiling` 4.18 abhi bhi `pkg_resources` import karta hai, jo naye `setuptools` (81+) mein nahi hai.
+Isliye `requirements.txt` mein `setuptools<81` pin kiya.

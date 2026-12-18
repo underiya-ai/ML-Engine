@@ -1,0 +1,32 @@
+import uuid
+from datetime import datetime
+
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Text, Uuid
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base, IdMixin, TimestampMixin
+
+
+WORKFLOW_STATUSES = ("running", "awaiting_approval", "completed", "failed")
+
+
+class Workflow(IdMixin, TimestampMixin, Base):
+    """id == LangGraph thread_id. Graph ki state Postgres checkpointer me rehti hai."""
+
+    __tablename__ = "workflows"
+    __table_args__ = (CheckConstraint(f"status IN {WORKFLOW_STATUSES}", name="status_valid"),)
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), index=True
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    dataset_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
+
+    type: Mapped[str] = mapped_column(String(40), default="tabular_prep")
+    status: Mapped[str] = mapped_column(String(30), default="running", index=True)
+    current_step: Mapped[str | None] = mapped_column(String(80))
+    error: Mapped[str | None] = mapped_column(Text)
+
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

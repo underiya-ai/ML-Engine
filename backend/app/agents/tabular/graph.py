@@ -2,25 +2,28 @@
 Tabular Lead Agent (LangGraph subgraph).
 
 START → data_profiler → data_quality → column_roles → problem_identification
-      → human_review (⏸ interrupt: target + columns to remove)
+      → human_review (⏸ target + columns to remove)
       → missing_values ┐ (parallel)
       → outliers       ┘
-      → data_cleaning → cleaning_executor → encoding → encoding_executor
-      → scaling → scaling_executor → END
+      → data_cleaning → approve_cleaning (⏸) → cleaning_executor
+      → encoding      → approve_encoding (⏸) → encoding_executor
+      → scaling       → approve_scaling  (⏸) → scaling_executor → END
 
-Agents only plan (validated Pydantic output); executors are deterministic pandas / sklearn.
+Agents only plan (validated Pydantic output); executors are deterministic pandas / sklearn
+and run only the plan a human approved (possibly edited). Rejecting at any gate ends the
+subgraph and the workflow becomes "cancelled".
 """
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from app.agents.base import record_rules_step, run_agent, step_run
+from app.agents.base import run_agent, step_run
 from app.agents.categorical_executor import categorical_handling_node
 from app.agents.guards import check_target_preserved
 from app.agents.scaling_executor import scaling_executor_node
 from app.agents.schemas import ReviewDecision
-from app.agents.tabular import (cleaning, column_roles, encoding, missing_values, outliers, problem, profiler,
-                                quality, scaling)
+from app.agents.tabular import (cleaning, column_roles, encoding, gates, missing_values, outliers, problem,
+                                profiler, quality, scaling)
 from app.agents.tabular.context import column_profiles, load_profile, output
 from app.agents.tabular.rules import HIGH_MISSING_PCT, can_be_target, problem_type_for
 from app.services.cleaning import clean_dataset
@@ -77,9 +80,12 @@ def review_payload(state: WorkflowState) -> dict:
 def human_review(state: WorkflowState) -> dict:
     payload = review_payload(state)
     decision = interrupt(payload)
+    gates.require_decision(decision, "review")
 
-    if isinstance(decision, list):  # old clients send only the column list
-        decision = {"columns_to_remove": decision}
+    if decision.get("action") == "reject":
+        with step_run(REVIEW_NODE, state, source="human") as step:
+            step.output = {"action": "reject", "comment": decision.get("comment")}
+        return {"cancelled": {"at": "review", "comment": decision.get("comment")}}
     current = payload["target"]["current"]
     target = decision["target_column"] if "target_column" in decision else current
     target = target or None
@@ -92,7 +98,8 @@ def human_review(state: WorkflowState) -> dict:
         problem_type=problem_type_for(profiles.get(target)) if target else "clustering",
         target_changed_by_user=target != current,
     )
-    record_rules_step(REVIEW_NODE, state, result.model_dump())
+    with step_run(REVIEW_NODE, state, source="human") as step:
+        step.output = {"action": "approve", **result.model_dump(), "comment": decision.get("comment")}
 
     if target == state.target_column and state.target_source == "user":
         source = "user"
@@ -111,13 +118,21 @@ def _public(report: dict) -> dict:
     return {k: v for k, v in report.items() if not k.endswith("_file_path")}
 
 
+def _approved(state: WorkflowState, kind: str) -> dict:
+    """The plan a human approved at the gate; executors never run an unapproved plan."""
+    plan = state.approved.get(kind)
+    if plan is None:
+        raise RuntimeError(f"No approved {kind}: the executor cannot run")
+    return {"actions": plan["actions"]}
+
+
 def cleaning_executor(state: WorkflowState) -> dict:
     roles = output(state, "column_roles").get("columns", [])
     with step_run("cleaning_executor", state) as step:
         before = _columns(state.file_path, state.file_encoding)
         report = clean_dataset(
             file_path=state.file_path,
-            cleaning_plan=output(state, "data_cleaning"),
+            cleaning_plan=_approved(state, "cleaning_plan"),
             column_identifier={"columns": [{"column": r["column"], "role": r["role"]} for r in roles]},
             output_dir=state.output_dir,
             encoding=state.file_encoding,
@@ -132,7 +147,7 @@ def encoding_executor(state: WorkflowState) -> dict:
     with step_run("encoding_executor", state) as step:
         result = categorical_handling_node({
             "cleaned_file_path": source,
-            "categorical_encoding_plan": output(state, "encoding"),
+            "categorical_encoding_plan": _approved(state, "encoding_plan"),
             "output_dir": state.output_dir,
         })
         check_target_preserved(_columns(source), _columns(result["encoded_file_path"]), state.target_column)
@@ -145,7 +160,7 @@ def scaling_executor(state: WorkflowState) -> dict:
     with step_run("scaling_executor", state) as step:
         result = scaling_executor_node({
             "encoded_file_path": source,
-            "scaling_plan": output(state, "scaling"),
+            "scaling_plan": _approved(state, "scaling_plan"),
             "output_dir": state.output_dir,
         })
         check_target_preserved(_columns(source), _columns(result["scaled_file_path"]), state.target_column)
@@ -155,11 +170,17 @@ def scaling_executor(state: WorkflowState) -> dict:
 
 # --- graph ------------------------------------------------------------------------
 
+def after_review(state: WorkflowState):
+    return END if state.cancelled else ["missing_values", "outliers"]
+
+
 def build_tabular_graph():
     graph = StateGraph(WorkflowState)
     for name in SPECS:
         graph.add_node(name, agent_node(name))
     graph.add_node(REVIEW_NODE, human_review)
+    for kind, node in gates.GATE_NODES.items():
+        graph.add_node(node, gates.gate_node(kind))
     graph.add_node("cleaning_executor", cleaning_executor)
     graph.add_node("encoding_executor", encoding_executor)
     graph.add_node("scaling_executor", scaling_executor)
@@ -169,14 +190,18 @@ def build_tabular_graph():
     graph.add_edge("data_quality", "column_roles")
     graph.add_edge("column_roles", "problem_identification")
     graph.add_edge("problem_identification", REVIEW_NODE)
-    graph.add_edge(REVIEW_NODE, "missing_values")      # fan-out: both run in the same step
-    graph.add_edge(REVIEW_NODE, "outliers")
+    # fan-out after the review (both run in the same step), or stop if the user rejected
+    graph.add_conditional_edges(REVIEW_NODE, after_review, ["missing_values", "outliers", END])
     graph.add_edge(["missing_values", "outliers"], "data_cleaning")  # join: waits for both
-    graph.add_edge("data_cleaning", "cleaning_executor")
-    graph.add_edge("cleaning_executor", "encoding")
-    graph.add_edge("encoding", "encoding_executor")
-    graph.add_edge("encoding_executor", "scaling")
-    graph.add_edge("scaling", "scaling_executor")
-    graph.add_edge("scaling_executor", END)
+
+    for plan_node, kind, executor, following in (
+        ("data_cleaning", "cleaning_plan", "cleaning_executor", "encoding"),
+        ("encoding", "encoding_plan", "encoding_executor", "scaling"),
+        ("scaling", "scaling_plan", "scaling_executor", END),
+    ):
+        gate = gates.GATE_NODES[kind]
+        graph.add_edge(plan_node, gate)
+        graph.add_conditional_edges(gate, gates.route_after(kind, executor), [executor, END])
+        graph.add_edge(executor, following)
 
     return graph.compile()  # the parent graph's checkpointer is used

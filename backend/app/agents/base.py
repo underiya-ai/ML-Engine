@@ -163,8 +163,8 @@ def record_rules_step(name: str, state, output: dict, version: int = 1) -> None:
 class step_run:
     """Context manager that records a deterministic step, including its failure."""
 
-    def __init__(self, name: str, state, version: int = 1):
-        self.name, self.state, self.version = name, state, version
+    def __init__(self, name: str, state, version: int = 1, source: str = "rules"):
+        self.name, self.state, self.version, self.source = name, state, version, source
         self.output: dict | None = None
 
     def __enter__(self):
@@ -174,9 +174,9 @@ class step_run:
 
     def __exit__(self, exc_type, exc, tb):
         if exc is not None:
-            _finish_run(self.run_id, self.started, status="failed", source="rules",
+            _finish_run(self.run_id, self.started, status="failed", source=self.source,
                         error=f"{exc_type.__name__}: {str(exc)[:3000]}")
         else:
-            _finish_run(self.run_id, self.started, status="succeeded", source="rules",
+            _finish_run(self.run_id, self.started, status="succeeded", source=self.source,
                         output=to_jsonable(self.output))
         return False

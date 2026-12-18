@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from app.api.deps import DbSession, client_ip, require
 from app.core.errors import NotFound
@@ -51,6 +52,8 @@ def list_workflows(
     limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
 ):
     items, total = WorkflowRepository(db, ctx).list(limit, offset, dataset_id)
+    for item in items:
+        workflow_service.mark_if_stale(db, item)
     return Page(items=items, total=total, limit=limit, offset=offset)
 
 
@@ -71,6 +74,26 @@ def resume_workflow(
     workflow = workflow_service.resume(
         db, ctx, _workflow(db, ctx, workflow_id), body.selected_columns_to_remove, client_ip(request), **extra
     )
+    return workflow_service.snapshot(db, workflow)
+
+
+class CancelRequest(BaseModel):
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/{workflow_id}/retry")
+def retry_workflow(workflow_id: uuid.UUID, request: Request, ctx: Writer, db: DbSession):
+    """Failed run only: continues from the last checkpoint; finished agents do not run again."""
+    workflow = workflow_service.retry(db, ctx, _workflow(db, ctx, workflow_id), client_ip(request))
+    return workflow_service.snapshot(db, workflow)
+
+
+@router.post("/{workflow_id}/cancel")
+def cancel_workflow(workflow_id: uuid.UUID, request: Request, ctx: Writer, db: DbSession,
+                    body: CancelRequest | None = None):
+    """Paused or failed run -> cancelled (its open approval too). Versions already created stay."""
+    workflow = workflow_service.cancel(db, ctx, _workflow(db, ctx, workflow_id), client_ip(request),
+                                       comment=body.comment if body else None)
     return workflow_service.snapshot(db, workflow)
 
 

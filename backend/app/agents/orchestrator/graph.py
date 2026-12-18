@@ -42,6 +42,14 @@ def unsupported(state: WorkflowState) -> dict:
 def final_report(state: WorkflowState) -> dict:
     if state.report:  # unsupported already wrote it
         return {}
+    if state.cancelled:
+        with step_run("final_report", state) as step:
+            report = {"status": "cancelled", "modality": state.routing["modality"],
+                      "cancelled_at": state.cancelled.get("at"), "comment": state.cancelled.get("comment"),
+                      "stages": {stage: data.get("report") for stage, data in state.artifacts.items()},
+                      "message": f"Rejected at the {state.cancelled.get('at', '').replace('_', ' ')} approval."}
+            step.output = report
+        return {"report": report}
     agents = {
         name: {"source": data.get("source"), "rejected": len(data.get("rejected") or []),
                "model": data.get("model")}

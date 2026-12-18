@@ -142,6 +142,9 @@
   .step-running { @apply border-brand-500; }
   .step-running .step-dot { @apply animate-pulse bg-brand-50 text-brand-600; }
   .approval-card { @apply border-brand-500; }
+  .row-disabled td { @apply text-slate-400 line-through; }
+  .row-disabled td:first-child { @apply no-underline; }
+  .nav-count { @apply rounded-full bg-amber-400 px-1.5 text-xs font-semibold text-slate-900; }
   .approval-actions { @apply mt-3.5 flex items-center justify-between; }
   .target-pick { @apply mb-3.5 grid gap-3 md:grid-cols-[minmax(220px,320px)_1fr]; }
   .timeline-row { @apply cursor-pointer hover:bg-slate-50; }

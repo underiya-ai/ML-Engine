@@ -194,3 +194,22 @@ Design: [phases/PHASE_3_DESIGN.md](phases/PHASE_3_DESIGN.md)
 - LangGraph subgraph apni state parent ko tabhi deta hai jab woh khatam ho. Review pe ruki ya fail hui run ke outputs dekhne ke liye `get_state(subgraphs=True)` chahiye.
 - Live run ne do cheezein pakdi jo tests nahi pakad sakte the: Gemini profiler 139 s le raha tha, aur lamba storage path Windows ki 260 character limit todta tha.
 
+## Phase 4: Human-in-the-Loop (18 Dec 2026)
+
+Design: [phases/PHASE_4_DESIGN.md](phases/PHASE_4_DESIGN.md)
+
+### Kya bana
+| Kaam | Tool | Kahan |
+|---|---|---|
+| Har executor se pehle gate: review, cleaning, encoding, scaling | LangGraph `interrupt()` + conditional edges | `app/agents/tabular/gates.py`, `graph.py` |
+| Approval record: kya poocha, kya lagu hua, kisne, kab, edited, comment, expiry | `approval_requests` table (partial unique index: ek workflow ka ek hi pending) | `app/models/approval.py` |
+| Plan edit pe wahi rules jo LLM plan pe (target guard, method column ke layak) | gate validators, 400 `invalid_plan` + details | `gates.validate_edit` |
+| Approval Center + sidebar pending count + shared editors | React + TanStack Query | `pages/Approvals.jsx`, `components/approvals.jsx` |
+| Retry from checkpoint, cancel, stale "running" pakadna, 7 din expiry | `invoke(None)`, row locks, lazy checks | `app/services/workflows.py`, `approvals.py` |
+| Tests | pytest | `tests/test_approvals.py` (73 total) |
+
+### Seekh
+- **Sabse bada:** LangGraph mein resume value interrupt id ke bina bhejo to failed subgraph ke retry pe woh value agle gate pe bhi lag jaati hai, aur gate bina insaan ke paar ho jaata hai. Test ne pakda, chhote experiment se samjha, ab resume `{interrupt_id: value}` se hota hai aur gate khud bhi check karta hai.
+- "Approval" ek DB record hai, sirf graph ka pause nahi. Isse history, audit, expiry aur Approval Center ek query se milte hain.
+- Validate pehle, resume baad mein: galat edit pe run wahin ruka rehta hai, kuch nahi chalta.
+

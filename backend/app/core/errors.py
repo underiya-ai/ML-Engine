@@ -42,8 +42,8 @@ class Conflict(AppError):
 
 
 class BadRequest(AppError):
-    def __init__(self, message: str, code: str = "bad_request"):
-        super().__init__(400, code, message)
+    def __init__(self, message: str, code: str = "bad_request", details=None):
+        super().__init__(400, code, message, details)
 
 
 def _body(code: str, message: str, details=None) -> dict:

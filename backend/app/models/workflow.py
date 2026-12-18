@@ -1,14 +1,14 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Text, Uuid
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, IdMixin, TimestampMixin
 
 
-WORKFLOW_STATUSES = ("running", "awaiting_approval", "completed", "failed", "unsupported")
+WORKFLOW_STATUSES = ("running", "awaiting_approval", "completed", "failed", "unsupported", "cancelled")
 # tabular_prep = Phase 1-2 linear graph (legacy, kept so old runs can be viewed and resumed)
 # ml_workflow  = Phase 3 orchestrator graph
 WORKFLOW_TYPES = ("tabular_prep", "ml_workflow")
@@ -43,6 +43,7 @@ class Workflow(IdMixin, TimestampMixin, Base):
     target_column: Mapped[str | None] = mapped_column(String(255))
     modality: Mapped[str | None] = mapped_column(String(30))
     routing: Mapped[dict | None] = mapped_column(JSONB)  # scores + evidence per modality
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

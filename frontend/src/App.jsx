@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { bootstrapSession, logout } from "./auth";
 import { api } from "./api";
 import { useActiveMembership, useCan, useDatasets, useVersions, useWorkspaces } from "./hooks";
@@ -13,6 +13,7 @@ import Quality from "./pages/Quality";
 import Insights from "./pages/Insights";
 import ProfileReport from "./pages/ProfileReport";
 import Pipeline from "./pages/Pipeline";
+import Approvals from "./pages/Approvals";
 
 // Every feature has its own section
 const SECTIONS = [
@@ -21,7 +22,8 @@ const SECTIONS = [
   { to: "/quality", label: "Data Quality", hint: "Issues, fixes & score" },
   { to: "/insights", label: "AI Insights", hint: "Summary Agent" },
   { to: "/report", label: "Profile Report", hint: "YData profiling" },
-  { to: "/pipeline", label: "ML Pipeline", hint: "Clean → Encode → Scale" },
+  { to: "/pipeline", label: "ML Pipeline", hint: "Agents plan, you approve" },
+  { to: "/approvals", label: "Approvals", hint: "Decisions waiting for you", badge: "approvals" },
 ];
 
 export default function App() {
@@ -55,6 +57,7 @@ export default function App() {
           <Route path="/insights" element={<Insights />} />
           <Route path="/report" element={<ProfileReport />} />
           <Route path="/pipeline" element={<Pipeline />} />
+          <Route path="/approvals" element={<Approvals />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
@@ -81,6 +84,14 @@ function Layout() {
   const { versions, number, followsLatest, setVersion } = useVersions(selected);
   const canManageWorkspaces = useCan("workspace:write");
   const [creating, setCreating] = useState(false);
+  // Pending approvals of this workspace, shown as a count next to the Approvals section
+  const pending = useQuery({
+    queryKey: ["approvals", workspaceId, "pending"],
+    queryFn: () => api.listApprovals("pending"),
+    enabled: !!workspaceId,
+    refetchInterval: 30000,
+  });
+  const pendingCount = pending.data?.total || 0;
 
   const createWorkspace = async () => {
     const name = window.prompt("New workspace name");
@@ -171,7 +182,14 @@ function Layout() {
         <nav className="flex flex-col gap-0.5">
           {SECTIONS.map((s) => (
             <NavLink key={s.to} to={s.to} className="nav-link">
-              <span>{s.label}</span>
+              <span className="flex items-center justify-between">
+                {s.label}
+                {s.badge === "approvals" && pendingCount > 0 && (
+                  <span className="nav-count" aria-label={`${pendingCount} pending`}>
+                    {pendingCount}
+                  </span>
+                )}
+              </span>
               <small>{s.hint}</small>
             </NavLink>
           ))}

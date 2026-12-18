@@ -104,7 +104,7 @@ cd backend
 python -m pytest
 ```
 
-LLM agents are replaced by deterministic fakes, so the tests cost nothing and run offline. They cover authentication, refresh-token rotation and reuse detection, tenant isolation, roles, uploads, EDA, and a workflow that pauses for approval, survives a restart, and then completes. Phase 2 adds dataset versions (hashing, encoding detection, duplicates, lineage, Parquet outputs, migration backfill), saved profiles (compute once, refresh, concurrent requests) and every data quality rule. Phase 3 adds the LLM gateway (retries, repair, provider fallback), agent validation and fallbacks, a hostile LLM that tries to change the target, modality routing (time series, images), the review step with target selection, agent run history, legacy runs, and outputs that stay visible while a run is paused or after it fails.
+LLM agents are replaced by deterministic fakes, so the tests cost nothing and run offline. They cover authentication, refresh-token rotation and reuse detection, tenant isolation, roles, uploads, EDA, and a workflow that pauses for approval, survives a restart, and then completes. Phase 2 adds dataset versions (hashing, encoding detection, duplicates, lineage, Parquet outputs, migration backfill), saved profiles (compute once, refresh, concurrent requests) and every data quality rule. Phase 3 adds the LLM gateway (retries, repair, provider fallback), agent validation and fallbacks, a hostile LLM that tries to change the target, modality routing (time series, images), the review step with target selection, agent run history, legacy runs, and outputs that stay visible while a run is paused or after it fails. Phase 4 adds a human gate before every executor (restart at every gate), approval records, plan edits validated by the same rules as agents (400 with reasons), reject = cancelled with earlier versions kept, retry from checkpoint without re-running finished agents, stale-run detection, approval expiry and tenant isolation of approvals.
 
 ## Sections
 
@@ -115,7 +115,8 @@ LLM agents are replaced by deterministic fakes, so the tests cost nothing and ru
 | AI Insights | Profile Extractor + Summary Agent explanation | Gemini |
 | Data Quality | Rule-based quality report: score, findings by severity, affected rows, fix suggestions, target leakage checks | No |
 | Profile Report | Full YData profiling HTML report | No |
-| ML Pipeline | Orchestrator → Tabular Lead Agent: profiler, quality, column roles, problem identification → **your review (target + columns)** → missing values ∥ outliers → cleaning → encoding → scaling → report; agent timeline and downloads | Groq (Gemini as fallback provider) |
+| ML Pipeline | Orchestrator → Tabular Lead Agent: profiler, quality, column roles, problem identification → **your review (target + columns)** → missing values ∥ outliers → cleaning plan → **your approval** → cleaning → encoding plan → **your approval** → encoding → scaling plan → **your approval** → scaling → report; retry a failed run from its checkpoint, cancel a paused one | Groq (Gemini as fallback provider) |
+| Approvals | Every question any run is waiting on (with a count in the sidebar): approve as proposed, edit the plan (validated by the same rules as agents), or reject; full history of who decided what. Open questions expire after 7 days | No |
 
 ## API (`/api/v1`)
 
@@ -130,7 +131,8 @@ Every route except `/auth/*` and `/health` needs `Authorization: Bearer <token>`
 | Versions | `GET /datasets/{id}/versions`, `/versions/compare?a=&b=`, `/versions/{n}`, `/versions/{n}/preview`, `/versions/{n}/download?format=csv\|parquet` |
 | Analyses (saved per version; `version` defaults to the latest) | `GET /datasets/{id}/profile?version=&target=` (EDA), `/quality?version=&target=`, `/report?version=`, `POST /datasets/{id}/insights?version=`, `POST /datasets/{id}/versions/{n}/refresh` |
 | Deprecated | `GET /datasets/{id}/preview`, `/download` (v1), `/eda` |
-| Workflows | `POST /workflows` (`target_column`, `modality` optional), `GET /workflows`, `GET /workflows/{id}`, `GET /workflows/{id}/agents`, `POST /workflows/{id}/resume` (`selected_columns_to_remove`, `target_column`), `GET /workflows/{id}/artifacts/{cleaned\|encoded\|scaled}` |
+| Workflows | `POST /workflows` (`target_column`, `modality` optional), `GET /workflows`, `GET /workflows/{id}`, `GET /workflows/{id}/agents`, `POST /workflows/{id}/resume` (approves the current question; kept for older clients), `POST /workflows/{id}/retry`, `POST /workflows/{id}/cancel`, `GET /workflows/{id}/artifacts/{cleaned\|encoded\|scaled}` |
+| Approvals | `GET /approvals?status=pending\|approved\|rejected\|cancelled\|expired\|all`, `GET /approvals/{id}`, `POST /approvals/{id}/decision` (`action`: approve \| reject, `plan`, `columns_to_remove`, `target_column`, `comment`); an invalid plan edit returns `400 invalid_plan` with `details` |
 
 Errors always have the same shape: `{"error": {"code", "message", "request_id"}}`.
 

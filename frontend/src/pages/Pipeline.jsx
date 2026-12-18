@@ -17,15 +17,16 @@ import {
   Stat,
   Tabs,
 } from "../components/ui";
+import { ApprovalPanel, KIND_LABEL, ROLE_TONE } from "../components/approvals";
 
 // Phase 3 orchestrator: each step lists the agents / executors that belong to it
 const ML_STEPS = [
   { id: "analyse", label: "Route & analyse", agents: ["modality_router", "data_profiler", "data_quality", "column_roles", "problem_identification"], note: "Router → Profiler → Quality → Roles → Problem" },
   { id: "review", label: "Your review", agents: ["human_review"], note: "Target + columns to remove" },
   { id: "plan", label: "Missing & outliers", agents: ["missing_values", "outliers"], note: "Two agents in parallel" },
-  { id: "clean", label: "Cleaning", agents: ["data_cleaning", "cleaning_executor"], note: "Composed plan → pandas" },
-  { id: "encode", label: "Encoding", agents: ["encoding", "encoding_executor"], note: "Encoding agent → sklearn" },
-  { id: "scale", label: "Scaling", agents: ["scaling", "scaling_executor", "final_report"], note: "Scaling agent → sklearn" },
+  { id: "clean", label: "Cleaning", agents: ["data_cleaning", "approve_cleaning", "cleaning_executor"], note: "Plan → your approval → pandas" },
+  { id: "encode", label: "Encoding", agents: ["encoding", "approve_encoding", "encoding_executor"], note: "Plan → your approval → sklearn" },
+  { id: "scale", label: "Scaling", agents: ["scaling", "approve_scaling", "scaling_executor", "final_report"], note: "Plan → your approval → sklearn" },
 ];
 
 // Phase 1-2 runs (type tabular_prep) keep their original steps
@@ -96,7 +97,16 @@ export default function Pipeline() {
     mutationFn: () => api.startWorkflow(selected.id, version, target || null),
     onSuccess: onRun,
   });
-  const resume = useMutation({ mutationFn: (review) => api.resumeWorkflow(activeId, review), onSuccess: onRun });
+  // Every pause (review or plan gate) is an approval record; the decision is validated before the run continues
+  const decide = useMutation({
+    mutationFn: (decision) => api.decideApproval(run.data.approval_id, decision),
+    onSuccess: (result) => onRun(result.workflow),
+  });
+  const retry = useMutation({ mutationFn: () => api.retryWorkflow(activeId), onSuccess: onRun });
+  const cancel = useMutation({
+    mutationFn: () => api.cancelWorkflow(activeId, null),
+    onSuccess: onRun,
+  });
 
   if (!selected) {
     return (
@@ -109,7 +119,7 @@ export default function Pipeline() {
 
   const data = run.data;
   const legacy = data?.type === "tabular_prep";
-  const busy = start.isPending || resume.isPending;
+  const busy = start.isPending || decide.isPending || retry.isPending || cancel.isPending;
   const steps = legacy ? LEGACY_STEPS : ML_STEPS;
   const index = data ? (legacy ? legacyStepIndex(data) : mlStepIndex(data)) : -1;
   const current = busy ? (start.isPending ? 0 : index) : index;
@@ -158,10 +168,43 @@ export default function Pipeline() {
       </ol>
 
       {start.isPending && <Loader text="Routing the dataset, profiling it and identifying column roles and the target..." />}
-      {resume.isPending && <Loader text="Missing values + outliers (parallel), cleaning, encoding and scaling..." />}
-      <ErrorBox error={start.error?.message || resume.error?.message} />
+      {decide.isPending && <Loader text="Applying your decision and running until the next approval..." />}
+      {retry.isPending && <Loader text="Retrying from the last checkpoint (finished agents do not run again)..." />}
+      <ErrorBox error={start.error?.message || retry.error?.message || cancel.error?.message} />
+      {decide.error && !decide.error.details?.length && <ErrorBox error={decide.error.message} />}
       <ErrorBox error={run.error?.message} />
-      {data?.status === "failed" && <ErrorBox error={`Pipeline failed: ${data.error}`} />}
+      {data?.status === "failed" && !busy && (
+        <div className="error-box flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Pipeline failed: {data.error}
+            {data.retry_count ? ` (retried ${data.retry_count}×)` : ""}
+          </span>
+          {canRun && (
+            <span className="flex gap-2">
+              <button className="button danger" onClick={() => cancel.mutate()}>
+                Cancel run
+              </button>
+              <button className="button" onClick={() => retry.mutate()}>
+                Retry from checkpoint
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+      {data?.status === "cancelled" && !busy && (
+        <div className="info-box">
+          ℹ This run was cancelled
+          {data.report?.cancelled_at ? ` at the ${KIND_LABEL[data.report.cancelled_at] || data.report.cancelled_at} approval` : ""}
+          {data.report?.comment ? `: “${data.report.comment}”` : "."} Versions created before that stay available.
+        </div>
+      )}
+      {data?.status === "awaiting_approval" && canRun && !busy && (
+        <div className="flex justify-end">
+          <button className="link-button text-sm" onClick={() => window.confirm("Cancel this run?") && cancel.mutate()}>
+            Cancel this run
+          </button>
+        </div>
+      )}
 
       {!activeId && !busy && !latest.isLoading && (
         <Empty>Start the pipeline to let the agents analyse this dataset.</Empty>
@@ -183,13 +226,17 @@ export default function Pipeline() {
           {legacy ? (
             <>
               {data.interrupt && canApprove && (
-                <ColumnApproval key={data.id} interrupt={data.interrupt} onSubmit={(cols) => resume.mutate({ columns: cols })} />
+                <ColumnApproval
+                  key={data.id}
+                  interrupt={data.interrupt}
+                  onSubmit={(cols) => decide.mutate({ action: "approve", columns_to_remove: cols })}
+                />
               )}
               {data.cleaning_state && <Results run={data} />}
               {data.column_identifier && !data.interrupt && <RolesCard identifier={data.column_identifier} />}
             </>
           ) : (
-            <MLRun run={data} canApprove={canApprove} onReview={(review) => resume.mutate(review)} />
+            <MLRun run={data} canApprove={canApprove} onDecide={(d) => decide.mutate(d)} decideError={decide.error} />
           )}
         </>
       )}
@@ -201,7 +248,7 @@ export default function Pipeline() {
 // Phase 3 orchestrator run
 // ---------------------------------------------------------------------------
 
-function MLRun({ run, canApprove, onReview }) {
+function MLRun({ run, canApprove, onDecide, decideError }) {
   const [tab, setTab] = useState("overview");
   const report = run.report;
   const tabs = [
@@ -216,8 +263,8 @@ function MLRun({ run, canApprove, onReview }) {
   return (
     <>
       {run.status === "unsupported" && <div className="info-box">ℹ {report?.message}</div>}
-      {run.interrupt?.type === "review" && canApprove && (
-        <ReviewCard key={run.id} interrupt={run.interrupt} onSubmit={onReview} />
+      {run.interrupt && canApprove && (
+        <ApprovalPanel key={run.approval_id} payload={run.interrupt} onDecide={onDecide} error={decideError} />
       )}
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
       {tab === "overview" && <Overview run={run} />}
@@ -297,133 +344,6 @@ function Overview({ run }) {
         </Card>
       )}
     </>
-  );
-}
-
-function ReviewCard({ interrupt, onSubmit }) {
-  const columns = interrupt.columns || [];
-  const info = interrupt.target || {};
-  const [target, setTarget] = useState(info.current ?? "");
-  const [chosen, setChosen] = useState(() => new Set());
-
-  useEffect(() => {
-    setTarget(info.current ?? "");
-    setChosen(new Set());
-  }, [interrupt]);
-
-  const toggle = (name) => {
-    const next = new Set(chosen);
-    next.has(name) ? next.delete(name) : next.add(name);
-    setChosen(next);
-  };
-  const suggested = (interrupt.suggested_removals || []).filter((s) => s.column !== target);
-  const candidates = info.candidates || [];
-  const submit = () =>
-    onSubmit({ columns: [...chosen].filter((c) => c !== target), target: target === "" ? null : target });
-
-  return (
-    <Card
-      title="Review needed: target column and columns to remove"
-      subtitle="The agents proposed a target and column roles. Nothing changes until you approve; the target column is never altered by an agent."
-      className="approval-card"
-    >
-      <div className="target-pick">
-        <label className="field">
-          <span>Target column (what the model will predict)</span>
-          <select value={target} onChange={(e) => setTarget(e.target.value)}>
-            <option value="">No target (unsupervised / clustering)</option>
-            {(info.allowed || []).map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="text-sm">
-          {info.current ? (
-            <p className="m-0">
-              Proposed: <strong>{info.current}</strong> ({info.problem_type}, source: {info.source})
-            </p>
-          ) : (
-            <p className="m-0 muted">No target was proposed.</p>
-          )}
-          {candidates.length > 0 && (
-            <ul className="m-0 mt-1 pl-4.5">
-              {candidates.map((c) => (
-                <li key={c.column}>
-                  <button className="link-button" onClick={() => setTarget(c.column)}>
-                    {c.column}
-                  </button>{" "}
-                  <span className="muted">
-                    {c.problem_type} · {c.reason}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </div>
-
-      {suggested.length > 0 && (
-        <div className="info-box">
-          ℹ Suggested removals:{" "}
-          <strong>{suggested.map((s) => `${s.column} (${s.reason})`).join(", ")}</strong>.{" "}
-          <button className="link-button" onClick={() => setChosen(new Set([...chosen, ...suggested.map((s) => s.column)]))}>
-            Tick these
-          </button>
-        </div>
-      )}
-
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Remove</th>
-              <th>Column</th>
-              <th>Role</th>
-              <th>Confidence</th>
-              <th>Reason</th>
-            </tr>
-          </thead>
-          <tbody>
-            {columns.map((c) => {
-              const isTarget = c.column === target;
-              return (
-                <tr key={c.column} className={chosen.has(c.column) && !isTarget ? "row-selected" : ""}>
-                  <td>
-                    <input
-                      type="checkbox"
-                      checked={chosen.has(c.column) && !isTarget}
-                      disabled={isTarget}
-                      onChange={() => toggle(c.column)}
-                      aria-label={`Remove ${c.column}`}
-                    />
-                  </td>
-                  <td>
-                    <strong>{c.column}</strong>
-                  </td>
-                  <td>
-                    <Badge tone={isTarget ? "aqua" : ROLE_TONE[c.role]}>{isTarget ? "target" : c.role}</Badge>
-                  </td>
-                  <td>{c.confidence}</td>
-                  <td className="muted">{c.reason}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="approval-actions">
-        <span className="muted">
-          {target ? `Target: ${target} · ` : "No target · "}
-          {chosen.size ? `${[...chosen].filter((c) => c !== target).length} column(s) will be removed` : "No columns will be removed"}
-        </span>
-        <button className="button" onClick={submit}>
-          Approve & continue
-        </button>
-      </div>
-    </Card>
   );
 }
 
@@ -530,16 +450,6 @@ function MLStage({ title, plan, extra = [], state, withAction }) {
 // Shared + legacy (Phase 1-2 runs)
 // ---------------------------------------------------------------------------
 
-const ROLE_TONE = {
-  identifier: "neutral",
-  entity_identifier: "neutral",
-  numerical_feature: "blue",
-  categorical_feature: "violet",
-  datetime: "aqua",
-  text: "neutral",
-  boolean: "neutral",
-  constant: "neutral",
-};
 
 function ColumnApproval({ interrupt, onSubmit }) {
   const columns = interrupt.columns || [];

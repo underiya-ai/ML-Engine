@@ -17,6 +17,8 @@ from app.services import versions
 from app.services import workflows as workflow_service
 from app.services.storage import dataset_prefix, get_storage
 
+from tests.helpers import approve_plans
+
 
 @pytest.fixture
 def fake_answers(monkeypatch):
@@ -38,9 +40,23 @@ def _start(alice, client, csv=None, name="data.csv", **body):
     return dataset_id, response
 
 
+class _Done:
+    """Response-like wrapper: the snapshot after the review AND every plan gate was approved."""
+
+    def __init__(self, response, client, alice):
+        self.status_code, self.text = response.status_code, response.text
+        self._json = response.json()
+        if response.status_code == 200:
+            self._json = approve_plans(client, alice, self._json)
+
+    def json(self):
+        return self._json
+
+
 def _resume(client, alice, run_id, **body):
-    return client.post(f"/api/v1/workflows/{run_id}/resume", json={"selected_columns_to_remove": [], **body},
-                       headers=alice.headers())
+    response = client.post(f"/api/v1/workflows/{run_id}/resume", json={"selected_columns_to_remove": [], **body},
+                           headers=alice.headers())
+    return _Done(response, client, alice)
 
 
 # ---------------------------------------------------------------------------

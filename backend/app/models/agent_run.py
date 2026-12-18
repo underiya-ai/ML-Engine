@@ -9,8 +9,9 @@ from app.db.base import Base, IdMixin
 
 
 AGENT_RUN_STATUSES = ("running", "succeeded", "failed")
-# llm = validated LLM answer, rules = deterministic by design, fallback = LLM unavailable or invalid
-AGENT_RUN_SOURCES = ("llm", "rules", "fallback")
+# llm = validated LLM answer, rules = deterministic by design, fallback = LLM unavailable or invalid,
+# human = an approval gate (the user's decision)
+AGENT_RUN_SOURCES = ("llm", "rules", "fallback", "human")
 
 
 class AgentRun(IdMixin, Base):

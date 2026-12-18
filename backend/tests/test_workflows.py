@@ -8,6 +8,8 @@ from app.db.session import get_sessionmaker
 from app.models import AuditLog
 from app.workflows import runtime
 
+from tests.helpers import approve_plans
+
 
 def _sha(path):
     return hashlib.sha256(open(path, "rb").read()).hexdigest()
@@ -35,7 +37,7 @@ def test_pipeline_pauses_survives_restart_and_completes(client, register):
     resumed = client.post(f"/api/v1/workflows/{run['id']}/resume",
                           json={"selected_columns_to_remove": ["PassengerId"]}, headers=alice.headers())
     assert resumed.status_code == 200, resumed.text
-    done = resumed.json()
+    done = approve_plans(client, alice, resumed.json())
     assert done["status"] == "completed", done["error"]
     assert done["type"] == "ml_workflow" and done["modality"] == "tabular"
     assert done["review"]["columns_to_remove"] == ["PassengerId"]
@@ -62,7 +64,10 @@ def test_pipeline_pauses_survives_restart_and_completes(client, register):
 
     with get_sessionmaker()() as db:
         actions = set(db.scalars(select(AuditLog.action).where(AuditLog.resource_id == run["id"])).all())
-    assert {"workflow.start", "workflow.approve"} <= actions
+        decided = db.scalars(select(AuditLog.action).where(AuditLog.action == "approval.approved",
+                                                           AuditLog.details["workflow_id"].astext == run["id"])).all()
+    assert "workflow.start" in actions
+    assert len(decided) == 4  # review + cleaning + encoding + scaling
 
 
 def test_failed_node_marks_workflow_failed(client, register, monkeypatch):
@@ -90,8 +95,9 @@ def test_llm_outage_uses_recorded_fallbacks(client, register):
     alice = register()
     dataset_id = alice.upload().json()["id"]
     run = client.post("/api/v1/workflows", json={"dataset_id": dataset_id}, headers=alice.headers()).json()
-    done = client.post(f"/api/v1/workflows/{run['id']}/resume", json={"selected_columns_to_remove": []},
-                       headers=alice.headers()).json()
+    done = approve_plans(client, alice, client.post(f"/api/v1/workflows/{run['id']}/resume",
+                                                    json={"selected_columns_to_remove": []},
+                                                    headers=alice.headers()).json())
     assert done["status"] == "completed", done["error"]
 
     runs = {r["agent"]: r for r in done["agent_runs"]}

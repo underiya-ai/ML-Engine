@@ -11,12 +11,20 @@ export class ApiError extends Error {
   }
 }
 
+// Validation details: {field, message} (request schema) or {column / index, reason} (plan rules)
+function detailText(d) {
+  if (d.reason) return `${d.column ?? (d.index !== undefined ? `step ${d.index + 1}` : "plan")}: ${d.reason}`;
+  return `${d.field} ${d.message}`;
+}
+
 async function parseError(response) {
   const data = await response.json().catch(() => ({}));
   const err = data.error || {};
   let message = err.message || `Request failed (${response.status})`;
-  if (err.details?.length) message += `: ${err.details.map((d) => `${d.field} ${d.message}`).join("; ")}`;
-  return new ApiError(response.status, err.code, message, err.request_id);
+  if (err.details?.length) message += `: ${err.details.map(detailText).join("; ")}`;
+  const error = new ApiError(response.status, err.code, message, err.request_id);
+  error.details = err.details || [];
+  return error;
 }
 
 // Only one refresh request runs, even if 5 calls get a 401 at the same time
@@ -140,7 +148,14 @@ export const api = {
       `/workflows/${id}/resume`,
       json("POST", { selected_columns_to_remove: columns, ...(target !== undefined ? { target_column: target } : {}) })
     ),
+  retryWorkflow: (id) => request(`/workflows/${id}/retry`, json("POST", {})),
+  cancelWorkflow: (id, comment) => request(`/workflows/${id}/cancel`, json("POST", { comment: comment || null })),
   agentRuns: (id) => request(`/workflows/${id}/agents`),
+
+  // approvals (Phase 4)
+  listApprovals: (status = "pending") => request(`/approvals${query({ status, limit: 100 })}`),
+  getApproval: (id) => request(`/approvals/${id}`),
+  decideApproval: (id, decision) => request(`/approvals/${id}/decision`, json("POST", decision)),
   getWorkflow: (id) => request(`/workflows/${id}`),
   listWorkflows: (datasetId) => request(`/workflows?limit=50${datasetId ? `&dataset_id=${datasetId}` : ""}`),
   downloadArtifact: (id, stage, format = "csv") =>

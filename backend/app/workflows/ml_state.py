@@ -33,5 +33,7 @@ class WorkflowState(BaseModel):
     routing: dict | None = None
     agents: Annotated[dict[str, dict], merge] = Field(default_factory=dict)
     review: dict | None = None
+    approved: Annotated[dict[str, dict], merge] = Field(default_factory=dict)  # gate kind -> applied plan
+    cancelled: dict | None = None  # set when the user rejects at a gate
     artifacts: Annotated[dict[str, dict], merge] = Field(default_factory=dict)  # stage -> {"path", "report"}
     report: dict | None = None

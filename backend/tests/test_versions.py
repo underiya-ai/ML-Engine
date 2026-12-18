@@ -5,6 +5,8 @@ import pandas as pd
 
 from tests.conftest import CSV
 
+from tests.helpers import approve_plans
+
 
 def _versions(client, account, dataset_id):
     response = client.get(f"/api/v1/datasets/{dataset_id}/versions", headers=account.headers())
@@ -56,8 +58,9 @@ def test_pipeline_stages_become_versions_with_lineage(client, register):
 
     run = client.post("/api/v1/workflows", json={"dataset_id": dataset_id}, headers=alice.headers()).json()
     assert run["input_version"] == 1 and run["output_versions"] == []
-    done = client.post(f"/api/v1/workflows/{run['id']}/resume",
-                       json={"selected_columns_to_remove": ["PassengerId"]}, headers=alice.headers()).json()
+    done = approve_plans(client, alice, client.post(f"/api/v1/workflows/{run['id']}/resume",
+                                                    json={"selected_columns_to_remove": ["PassengerId"]},
+                                                    headers=alice.headers()).json())
     assert done["status"] == "completed"
     assert [(o["stage"], o["version"]) for o in done["output_versions"]] == [("cleaned", 2), ("encoded", 3), ("scaled", 4)]
 

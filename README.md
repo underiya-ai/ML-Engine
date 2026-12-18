@@ -25,8 +25,6 @@ py -3.12 -m venv .venv
 pip install -r requirements.txt
 ```
 
-(The old `env\` folder in the project root points to a Python 3.11 install that no longer exists. You can delete it.)
-
 ### 2. Database
 
 PostgreSQL 18 is already installed as the `postgresql-x64-18` service. Create the app's database and role:

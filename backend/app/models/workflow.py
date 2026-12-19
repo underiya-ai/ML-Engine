@@ -8,7 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, IdMixin, TimestampMixin
 
 
-WORKFLOW_STATUSES = ("running", "awaiting_approval", "completed", "failed", "unsupported", "cancelled")
+WORKFLOW_STATUSES = ("queued", "running", "awaiting_approval", "completed", "failed", "unsupported", "cancelled")
 # tabular_prep = Phase 1-2 linear graph (legacy, kept so old runs can be viewed and resumed)
 # ml_workflow  = Phase 3 orchestrator graph
 WORKFLOW_TYPES = ("tabular_prep", "ml_workflow")

@@ -12,6 +12,11 @@ Phase 4: every interrupt (review + one gate per plan) gets an approval_requests 
 decision itself is handled by services/approvals.py. Failed runs can be retried from their
 checkpoint, paused/failed runs can be cancelled, and a run that was "running" when the
 server stopped is detected lazily (no activity for STALE_AFTER) and marked failed.
+
+Phase 5: the API never runs the graph itself. Start, every decision and retry queue a
+job (app/jobs/queue.py); a worker process claims it and runs the graph in small steps,
+checking for Stop / shutdown between steps. run_jobs_inline runs the job inside the
+request instead (tests, quick demos).
 """
 
 import logging
@@ -22,8 +27,11 @@ from langgraph.types import Command
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.errors import BadRequest, Conflict
-from app.models import AgentRun, ApprovalRequest, Dataset, DatasetVersion, Workflow
+from app.db.session import get_sessionmaker
+from app.jobs import events, queue, signals
+from app.models import AgentRun, ApprovalRequest, Dataset, DatasetVersion, Job, Notification, Workflow
 from app.repositories.tenant import TenantContext, WorkflowRepository
 from app.services import audit, versions
 from app.services.storage import dataset_prefix, get_storage
@@ -146,7 +154,16 @@ def ensure_approval(db: Session, workflow: Workflow) -> ApprovalRequest | None:
     )
     db.add(approval)
     db.flush()
+    notify(db, workflow, "approval_needed", f"Approval needed: {approval.kind.replace('_', ' ')}")
     return approval
+
+
+def notify(db: Session, workflow: Workflow, kind: str, message: str) -> None:
+    """In-app notification for the person who started the run."""
+    if workflow.created_by is None:
+        return
+    db.add(Notification(organization_id=workflow.organization_id, workspace_id=workflow.workspace_id,
+                        user_id=workflow.created_by, workflow_id=workflow.id, kind=kind, message=message))
 
 
 def _sync_status(workflow: Workflow) -> None:
@@ -210,10 +227,22 @@ def _register_outputs(db: Session, workflow: Workflow) -> None:
                      details={"version": parent.version, "label": stage, "workflow_id": str(workflow.id)})
 
 
-def _run(db: Session, workflow: Workflow, payload) -> None:
-    """Run the graph until it pauses, finishes or fails. payload None = continue from the checkpoint."""
+def _run(db: Session, workflow: Workflow, payload) -> str:
+    """
+    Run the graph until it pauses, finishes, fails or must stop. payload None = continue
+    from the checkpoint. Returns "done", "cancel" or "shutdown".
+    """
+    outcome = "done"
     try:
-        _graph(workflow).invoke(payload, config=_config(workflow))
+        # subgraphs=True: an update after every step of the Tabular subgraph too, so a Stop
+        # is noticed between steps and not only when the whole subgraph is finished
+        for _ in _graph(workflow).stream(payload, config=_config(workflow), stream_mode="updates", subgraphs=True):
+            reason = signals.stop_reason(workflow.id)
+            if reason:
+                outcome = reason
+                break
+    except signals.JobStopped as stop:  # raised at a safe point inside a node (training)
+        outcome = stop.reason
     except Exception as e:  # a node failed: status failed, the message is shown to the user
         logger.exception("Workflow %s failed", workflow.id)
         workflow.status = "failed"
@@ -221,15 +250,112 @@ def _run(db: Session, workflow: Workflow, payload) -> None:
         audit.record(db, "workflow.failed", organization_id=workflow.organization_id,
                      resource_type="workflow", resource_id=workflow.id, details={"error": str(e)[:500]})
 
-    # Stages that finished before a failure still become versions
+    # Stages that finished before a failure or a stop still become versions
     _register_outputs(db, workflow)
-    _sync_status(workflow)
-    ensure_approval(db, workflow)
+    if outcome == "done":
+        _sync_status(workflow)
+        ensure_approval(db, workflow)
     if workflow.type != LEGACY:
         values = _values(workflow)
         workflow.target_column = values.get("target_column")
         workflow.routing = values.get("routing")
         workflow.modality = (values.get("routing") or {}).get("modality")
+    db.commit()
+    return outcome
+
+
+# --- jobs ------------------------------------------------------------------------
+
+def dispatch(db: Session, workflow: Workflow, payload: dict) -> Job:
+    """
+    Queue the next piece of work and commit. payload: {"input": state} (start),
+    {"resume": {interrupt_id: value}} (a decision) or {"continue": true} (retry).
+    """
+    if queue.active_job(db, workflow.id) is not None:
+        raise Conflict("This workflow already has work queued or running")
+    workflow.status = "queued"
+    workflow.error = None
+    job = queue.enqueue(db, workflow, payload)
+    db.commit()
+    if get_settings().run_jobs_inline:
+        with get_sessionmaker()() as job_db:
+            claimed = queue.claim(job_db, "inline", job_id=job.id)
+        if claimed is not None:
+            run_job(claimed)
+        db.refresh(workflow)
+    return job
+
+
+def _graph_input(workflow: Workflow, payload: dict):
+    """What to send to the graph for this job. Safe to call again on a retried attempt."""
+    snapshot = _state(workflow)
+    if "resume" in payload:
+        (interrupt_id, _), = payload["resume"].items()
+        if interrupt_id in {i.id for i in _interrupt_objects(snapshot)}:
+            return Command(resume=payload["resume"])
+        return None  # an earlier attempt already applied this decision: continue from the checkpoint
+    if "input" in payload and not snapshot.values:
+        return payload["input"]
+    return None
+
+
+def run_job(job: Job) -> str:
+    """Execute a claimed workflow job (worker or inline). Returns the outcome."""
+    with get_sessionmaker()() as db:
+        workflow = db.get(Workflow, job.workflow_id)
+        if workflow is None or workflow.status in ("cancelled", "completed", "unsupported"):
+            queue.finish(job.id, "cancelled", "Workflow is already closed")
+            return "cancel"
+        signals.clear(workflow.id)
+        workflow.status = "running"
+        db.commit()
+        events.emit(workflow.id, workflow.organization_id,
+                    f"Worker {job.locked_by} started the run (attempt {job.attempts})", step="worker")
+
+        with queue.Heartbeat(job):
+            if job.cancel_requested:
+                outcome = "cancel"
+            else:
+                outcome = _run(db, workflow, _graph_input(workflow, job.payload))
+
+        if outcome == "shutdown":
+            workflow.status = "queued"
+            db.commit()
+            queue.release(job.id)
+            events.emit(workflow.id, workflow.organization_id, "Worker is shutting down; the run goes back to the queue",
+                        step="worker", level="warning")
+        elif outcome == "cancel":
+            close_as_cancelled(db, workflow)
+            notify(db, workflow, "run_cancelled", "Run stopped by a user")
+            db.commit()
+            queue.finish(job.id, "cancelled")
+            events.emit(workflow.id, workflow.organization_id, "Run stopped; finished work is kept", step="worker",
+                        level="warning")
+        else:
+            if workflow.status == "failed":
+                notify(db, workflow, "run_failed", f"Run failed: {(workflow.error or '')[:200]}")
+                events.emit(workflow.id, workflow.organization_id, f"Run failed: {(workflow.error or '')[:500]}",
+                            step="worker", level="error")
+            elif workflow.status == "completed":
+                notify(db, workflow, "run_completed", "Run completed")
+                events.emit(workflow.id, workflow.organization_id, "Run completed", step="worker")
+            elif workflow.status == "awaiting_approval":
+                events.emit(workflow.id, workflow.organization_id,
+                            f"Waiting for your approval at {workflow.current_step}", step="worker")
+            db.commit()
+            queue.finish(job.id, "failed" if workflow.status == "failed" else "succeeded", workflow.error)
+        signals.clear(workflow.id)
+        return outcome
+
+
+def fail_abandoned(db: Session, workflow_ids) -> None:
+    """Workflows whose job gave up after max_attempts (worker kept dying)."""
+    for workflow_id in workflow_ids:
+        workflow = _lock(db, db.get(Workflow, workflow_id))
+        if workflow is not None and workflow.status in ("queued", "running"):
+            workflow.status = "failed"
+            workflow.error = "The worker stopped repeatedly while running this workflow. Retry continues from the last checkpoint."
+            notify(db, workflow, "run_failed", "Run failed: the worker stopped repeatedly")
     db.commit()
 
 
@@ -247,7 +373,7 @@ def start(db: Session, ctx: TenantContext, dataset: Dataset, version: DatasetVer
             dataset_id=dataset.id,
             dataset_version_id=version.id,
             type="ml_workflow",
-            status="running",
+            status="queued",
             current_step="modality_router",
             target_column=target_column,
             created_by=ctx.user.id,
@@ -279,7 +405,7 @@ def start(db: Session, ctx: TenantContext, dataset: Dataset, version: DatasetVer
         "modality_override": modality,
     }
 
-    _run(db, workflow, initial_state)
+    dispatch(db, workflow, {"input": initial_state})
     return workflow
 
 
@@ -344,8 +470,8 @@ def mark_if_stale(db: Session, workflow: Workflow, now: datetime | None = None) 
     "running" forever. Checked when read (no startup sweep: with several server processes
     a sweep could fail another process's live run). True if it was marked failed.
     """
-    if workflow.status != "running":
-        return False
+    if workflow.status != "running" or queue.active_job(db, workflow.id) is not None:
+        return False  # runs with a job are watched by heartbeats (queue.requeue_stale)
     now = now or _now()
     if now - last_activity(db, workflow) < STALE_AFTER:
         return False
@@ -367,21 +493,30 @@ def retry(db: Session, ctx: TenantContext, workflow: Workflow, ip: str | None) -
     if locked.status != "failed":
         raise Conflict(f"Only failed workflows can be retried (this one is '{locked.status}')")
     error = locked.error
-    locked.status = "running"
-    locked.error = None
     locked.retry_count = (locked.retry_count or 0) + 1
     audit.record(db, "workflow.retry", user_id=ctx.user.id, organization_id=ctx.organization_id,
                  resource_type="workflow", resource_id=locked.id,
                  details={"attempt": locked.retry_count, "previous_error": (error or "")[:500]}, ip=ip)
-    db.commit()
-
-    _run(db, locked, None)
+    dispatch(db, locked, {"continue": True})
     return locked
 
 
 def cancel(db: Session, ctx: TenantContext, workflow: Workflow, ip: str | None, comment: str | None = None) -> Workflow:
     mark_if_stale(db, workflow)
     locked = _lock(db, workflow)
+    job = queue.active_job(db, locked.id)
+    if locked.status in ("queued", "running") and job is not None:
+        if job.status == "queued":  # no worker has it yet: stop it right here
+            job.status, job.finished_at = "cancelled", _now()
+            close_as_cancelled(db, locked)
+        else:  # a worker has it: it stops at the next safe point and keeps finished work
+            job.cancel_requested = True
+        audit.record(db, "workflow.cancel", user_id=ctx.user.id, organization_id=ctx.organization_id,
+                     resource_type="workflow", resource_id=locked.id,
+                     details={"comment": comment, "while": job.status}, ip=ip)
+        db.commit()
+        events.emit(locked.id, locked.organization_id, "Stop requested by a user", step="worker", level="warning")
+        return locked
     if locked.status == "running":
         raise Conflict("The workflow is running; it can be cancelled when it pauses or fails")
     if locked.status not in ("awaiting_approval", "failed"):
@@ -423,6 +558,24 @@ def agent_runs(db: Session, workflow: Workflow) -> list[dict]:
     } for r in rows]
 
 
+def _job_info(db: Session, workflow: Workflow) -> dict | None:
+    job = queue.latest_job(db, workflow.id)
+    if job is None:
+        return None
+    return {"status": job.status, "attempts": job.attempts, "worker": job.locked_by,
+            "cancel_requested": job.cancel_requested, "queued_at": job.created_at, "started_at": job.started_at,
+            "heartbeat_at": job.heartbeat_at}
+
+
+def events_after(db: Session, workflow: Workflow, after: int, limit: int = 500) -> list[dict]:
+    from app.models import WorkflowEvent
+
+    rows = db.scalars(select(WorkflowEvent).where(WorkflowEvent.workflow_id == workflow.id, WorkflowEvent.seq > after)
+                      .order_by(WorkflowEvent.seq).limit(limit)).all()
+    return [{"seq": e.seq, "ts": e.ts, "level": e.level, "step": e.step, "message": e.message, "data": e.data}
+            for e in rows]
+
+
 def snapshot(db: Session, workflow: Workflow) -> dict:
     mark_if_stale(db, workflow)
     approval = pending_approval(db, workflow) if workflow.status == "awaiting_approval" else None
@@ -455,7 +608,8 @@ def snapshot(db: Session, workflow: Workflow) -> dict:
         "approval_id": approval.id if approval else None,
         "retry_count": workflow.retry_count or 0,
         "can_retry": workflow.status == "failed",
-        "can_cancel": workflow.status in ("awaiting_approval", "failed"),
+        "can_cancel": workflow.status in ("awaiting_approval", "failed", "queued", "running"),
+        "job": _job_info(db, workflow),
     }
 
     if workflow.type != LEGACY:

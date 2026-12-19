@@ -44,6 +44,15 @@ class Settings(BaseSettings):
     storage_root: Path = BACKEND_DIR / "storage"
     max_upload_mb: int = 500
 
+    # Background jobs (Phase 5). run_jobs_inline: the API runs the job itself, in the
+    # request (tests, quick demos). Production: false + one or more `python -m app.worker`.
+    run_jobs_inline: bool = False
+    job_heartbeat_seconds: int = 10
+    job_stale_seconds: int = 120
+    worker_cpus: int | None = None  # threads one training job may use; default: all cores - 1
+    # Upper limit on any training budget, in seconds (tests and demos). None = the approved budget.
+    training_budget_cap_seconds: float | None = None
+
     # HTTP
     frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     rate_limit_enabled: bool = True

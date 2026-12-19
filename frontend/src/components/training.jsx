@@ -1,0 +1,551 @@
+import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../api";
+import { Badge, BulletList, Card, DataTable, Empty, Stat, fmt } from "./ui";
+import { HBars } from "./charts";
+
+// Phase 5: the training approval (the user picks the models), the live training panel and the results.
+// Every number shown here comes from the server (model_candidates / workflow events); nothing is estimated in the UI.
+
+const LEVEL_TONE = { simple: "aqua", moderate: "amber", complex: "violet" };
+const STATUS_TONE = { trained: "aqua", training: "blue", pending: "neutral", failed: "violet", stopped: "amber" };
+
+const seconds = (s) => (s == null ? "-" : s < 90 ? `${Math.round(s)} s` : `${(s / 60).toFixed(1)} min`);
+const score = (v) => (v == null ? "-" : Number(v).toFixed(4));
+
+// --- training approval ------------------------------------------------------------
+
+export function TrainingEditor({ payload, decide, footer }) {
+  const options = payload.model_options || [];
+  const [models, setModels] = useState(() => new Set(payload.models || []));
+  const [metric, setMetric] = useState(payload.metric);
+  const [budget, setBudget] = useState(payload.budget_minutes);
+  const [folds, setFolds] = useState(payload.cv_folds);
+  const [features, setFeatures] = useState(() => new Set(payload.features || []));
+  const [exclude, setExclude] = useState(() => new Set(payload.exclude_columns || []));
+
+  useEffect(() => {
+    setModels(new Set(payload.models || []));
+    setMetric(payload.metric);
+    setBudget(payload.budget_minutes);
+    setFolds(payload.cv_folds);
+    setFeatures(new Set(payload.features || []));
+    setExclude(new Set(payload.exclude_columns || []));
+  }, [payload]);
+
+  const toggle = (set, setter, key) => {
+    const next = new Set(set);
+    next.has(key) ? next.delete(key) : next.add(key);
+    setter(next);
+  };
+  const sameSet = (a, b) => a.size === b.length && b.every((x) => a.has(x));
+
+  const edits = {};
+  if (!sameSet(models, payload.models || [])) edits.models = [...models];
+  if (metric !== payload.metric) edits.metric = metric;
+  if (Number(budget) !== payload.budget_minutes) edits.budget_minutes = Number(budget);
+  if (Number(folds) !== payload.cv_folds) edits.cv_folds = Number(folds);
+  if (!sameSet(features, payload.features || [])) edits.features = [...features];
+  if (!sameSet(exclude, payload.exclude_columns || [])) edits.exclude_columns = [...exclude];
+  const changed = Object.keys(edits);
+
+  const chosen = options.filter((o) => models.has(o.algorithm));
+  const risky = chosen.filter((o) => o.warning);
+  const profile = payload.profile;
+  const [minBudget, maxBudget] = payload.budget_range || [1, 60];
+  const supervised = payload.problem_type !== "clustering";
+
+  return (
+    <Card
+      title="Approve training: which models should be trained?"
+      subtitle="The agent suggested models from the dataset's complexity. You decide: tick or untick any model. Nothing is trained until you approve."
+      className="approval-card"
+    >
+      {payload.warning && <div className="info-box">▲ {payload.warning}</div>}
+
+      <div className="stat-grid">
+        <Stat label="Problem type" value={payload.problem_type ?? "-"} />
+        {profile && (
+          <Stat
+            label="Dataset complexity"
+            value={<Badge tone={LEVEL_TONE[profile.level]}>{profile.level}</Badge>}
+            note={profile.reasons?.slice(0, 2).join("; ")}
+          />
+        )}
+        {profile?.signals?.rows != null && (
+          <Stat label="Training rows" value={fmt(profile.signals.rows)} note={`${profile.signals.features ?? "?"} features`} />
+        )}
+        {profile?.signals?.nonlinearity_gap != null && (
+          <Stat
+            label="Linear vs tree gap"
+            value={profile.signals.nonlinearity_gap.toFixed(3)}
+            note="Quick 3-fold test on the training split; a big gap means non-linear data"
+          />
+        )}
+      </div>
+      {profile?.reasons?.length > 2 && <BulletList items={profile.reasons} />}
+      {payload.selection_reason && (
+        <p className="muted text-sm">
+          <strong>Agent:</strong> {payload.selection_reason}
+        </p>
+      )}
+
+      <h3>Models</h3>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Train</th>
+              <th>Model</th>
+              <th>Suggested</th>
+              <th>Est. time (1 CV pass)</th>
+              <th>Why</th>
+            </tr>
+          </thead>
+          <tbody>
+            {options.map((o) => (
+              <tr key={o.algorithm} className={models.has(o.algorithm) ? "row-selected" : ""}>
+                <td>
+                  <input
+                    type="checkbox"
+                    checked={models.has(o.algorithm)}
+                    onChange={() => toggle(models, setModels, o.algorithm)}
+                    aria-label={`Train ${o.label}`}
+                  />
+                </td>
+                <td>
+                  <strong>{o.label}</strong>
+                  <div className="muted text-xs">{o.family}</div>
+                </td>
+                <td>{o.suggested ? <Badge tone="aqua">yes</Badge> : <Badge tone="amber">no</Badge>}</td>
+                <td>{seconds(o.estimate_seconds)}</td>
+                <td className="muted text-sm">
+                  {o.agent_reason || o.reasons?.join("; ") || "-"}
+                  {o.warning && <div className="text-warning">▲ {o.warning}</div>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {risky.length > 0 && (
+        <div className="info-box">
+          ▲ You picked {risky.map((o) => o.label).join(", ")} although the rules left {risky.length > 1 ? "them" : "it"} out.
+          The time budget still applies: a model that runs out of time is shown as “stopped”.
+        </div>
+      )}
+
+      <div className="mt-3 flex flex-wrap gap-4">
+        <label className="field inline">
+          <span>Metric</span>
+          <select value={metric} onChange={(e) => setMetric(e.target.value)}>
+            {(payload.metrics || []).map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field inline">
+          <span>
+            Time budget (minutes, {minBudget}-{maxBudget})
+          </span>
+          <input type="number" min={minBudget} max={maxBudget} value={budget} onChange={(e) => setBudget(e.target.value)} />
+        </label>
+        {supervised && (
+          <label className="field inline">
+            <span>Cross-validation folds</span>
+            <select value={folds} onChange={(e) => setFolds(e.target.value)}>
+              {(payload.fold_options || []).map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+
+      {payload.feature_options?.length > 0 && (
+        <>
+          <h3>New features (Feature Engineering agent)</h3>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Use</th>
+                  <th>Feature</th>
+                  <th>From</th>
+                  <th>Why</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payload.feature_options.flatMap((f) =>
+                  f.names.map((name) => (
+                    <tr key={name}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={features.has(name)}
+                          onChange={() => toggle(features, setFeatures, name)}
+                          aria-label={`Use ${name}`}
+                        />
+                      </td>
+                      <td>
+                        <strong>{name}</strong> <span className="muted text-xs">{f.op}</span>
+                      </td>
+                      <td className="muted text-sm">{f.columns.join(", ")}</td>
+                      <td className="muted text-sm">{f.reason || "-"}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {payload.columns?.length > 0 && (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-sm font-medium">
+            Leave columns out of training ({exclude.size} chosen)
+          </summary>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+            {payload.columns.map((c) => (
+              <label key={c} className="flex items-center gap-1.5 text-sm">
+                <input type="checkbox" checked={exclude.has(c)} onChange={() => toggle(exclude, setExclude, c)} />
+                {c}
+              </label>
+            ))}
+          </div>
+        </details>
+      )}
+      {Object.keys(payload.auto_excluded_columns || {}).length > 0 && (
+        <p className="muted text-sm">
+          Left out automatically:{" "}
+          {Object.entries(payload.auto_excluded_columns)
+            .map(([c, why]) => `${c} (${why})`)
+            .join("; ")}
+        </p>
+      )}
+      <BulletList items={payload.notes} />
+
+      {footer(
+        changed.length ? "Approve with my changes & train" : "Approve & train",
+        () => decide({ action: "approve", ...(changed.length ? { plan: edits } : {}) }),
+        `${chosen.length} model(s) · ${budget} min budget${changed.length ? ` · you changed: ${changed.join(", ")}` : ""}`
+      )}
+    </Card>
+  );
+}
+
+// --- live training panel ------------------------------------------------------------
+
+const EVENT_TONE = { warning: "text-warning", error: "text-critical" };
+
+/** Live log (new lines only, by seq cursor) + the leaderboard as it fills in. */
+export function LivePanel({ run, canStop, onStop, stopping }) {
+  const active = run.status === "running" || run.status === "queued";
+  const [events, setEvents] = useState([]);
+  const cursor = useRef(0);
+  const box = useRef(null);
+
+  useEffect(() => {
+    setEvents([]);
+    cursor.current = 0;
+  }, [run.id]);
+
+  useEffect(() => {
+    let stopped = false;
+    const load = async () => {
+      try {
+        const rows = await api.events(run.id, cursor.current);
+        if (stopped || !rows.length) return;
+        cursor.current = rows[rows.length - 1].seq;
+        setEvents((old) => [...old, ...rows].slice(-400));
+      } catch {
+        /* the next poll tries again */
+      }
+    };
+    load();
+    if (!active) return () => (stopped = true);
+    const timer = setInterval(load, 2000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [run.id, active]);
+
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [events]);
+
+  const models = useQuery({
+    queryKey: ["models", run.id],
+    queryFn: () => api.models(run.id),
+    refetchInterval: active ? 2000 : false,
+  });
+  const job = run.job;
+  const waiting = run.status === "queued";
+
+  return (
+    <Card
+      title={waiting ? "Waiting for a worker" : active ? "Running" : "Run log"}
+      subtitle={
+        waiting
+          ? "The run is in the queue. A worker process (python -m app.worker) picks it up; you can close this page."
+          : active
+          ? "Runs in a background worker. You can leave this page; a notification arrives when it finishes."
+          : "Everything the run did, in order."
+      }
+      actions={
+        active &&
+        canStop && (
+          <button className="button danger" disabled={stopping || job?.cancel_requested} onClick={onStop}>
+            {job?.cancel_requested || stopping ? "Stopping…" : "Stop"}
+          </button>
+        )
+      }
+    >
+      {job?.cancel_requested && active && (
+        <div className="info-box">
+          ℹ Stop requested: the current step finishes, then the run stops. Models already trained are kept.
+        </div>
+      )}
+      {job && (
+        <p className="muted m-0 mb-2 text-xs">
+          Job {job.status}
+          {job.worker ? ` · worker ${job.worker}` : ""}
+          {job.attempts > 1 ? ` · attempt ${job.attempts}` : ""}
+        </p>
+      )}
+      <div ref={box} className="log-box" role="log" aria-live="polite">
+        {events.length === 0 && <span className="muted">No log lines yet.</span>}
+        {events.map((e) => (
+          <div key={e.seq} className={EVENT_TONE[e.level] || ""}>
+            <span className="muted">{new Date(e.ts).toLocaleTimeString()} </span>
+            {e.step && <span className="muted">[{e.step}] </span>}
+            {e.message}
+          </div>
+        ))}
+      </div>
+      {models.data?.length > 0 && <Leaderboard rows={models.data} live={active} />}
+    </Card>
+  );
+}
+
+// --- results ------------------------------------------------------------------------
+
+export function Leaderboard({ rows, live, runId }) {
+  const metric = rows.find((r) => r.metric)?.metric;
+  const lower = rows.find((r) => r.metric)?.lower_is_better;
+  return (
+    <>
+      <h3>
+        Leaderboard {metric && <span className="muted text-sm font-normal">· cross-validated {metric}{lower ? " (lower is better)" : ""}</span>}
+      </h3>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Model</th>
+              <th>Status</th>
+              <th>CV score</th>
+              <th>± std</th>
+              <th>Baseline</th>
+              <th>Trials</th>
+              <th>Time</th>
+              {!live && <th>Holdout</th>}
+              {runId && <th>File</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.algorithm} className={r.rank === 1 ? "row-selected" : ""}>
+                <td>{r.rank ?? "-"}</td>
+                <td>
+                  <strong>{r.label}</strong>
+                  {r.reason && <div className="muted text-xs">{r.reason}</div>}
+                </td>
+                <td>
+                  <Badge tone={STATUS_TONE[r.status]}>{r.status}</Badge>
+                </td>
+                <td>{score(r.cv_mean)}</td>
+                <td className="muted">{score(r.cv_std)}</td>
+                <td className="muted">{score(r.baseline_score)}</td>
+                <td>{r.trials ?? "-"}</td>
+                <td>{seconds(r.fit_seconds)}</td>
+                {!live && <td>{score(r.test_metrics?.[r.metric])}</td>}
+                {runId && (
+                  <td>
+                    {r.download_available ? (
+                      <button className="link" onClick={() => api.downloadModel(runId, r.algorithm)}>
+                        .joblib
+                      </button>
+                    ) : (
+                      "-"
+                    )}
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+export function TrainingResults({ run }) {
+  const models = useQuery({ queryKey: ["models", run.id], queryFn: () => api.models(run.id) });
+  const report = run.report || {};
+  const evaluation = report.evaluation || {};
+  const recommendation = report.recommendation;
+  const recAgent = run.agents?.recommendation;
+  const rows = models.data || [];
+  const best = rows.find((r) => r.rank === 1);
+  const [picked, setPicked] = useState(null);
+  const shown = rows.find((r) => r.algorithm === picked) || best;
+
+  if (report.training?.skipped) return <div className="info-box">ℹ Training skipped: {report.training.skipped}</div>;
+  if (!rows.length) return <Empty>No model has been trained in this run yet.</Empty>;
+
+  return (
+    <>
+      {recommendation?.algorithm && (
+        <Card
+          title={`Recommended: ${rows.find((r) => r.algorithm === recommendation.algorithm)?.label || recommendation.algorithm}`}
+          subtitle="Rule-checked: it must be statistically tied with the best score, and its text may only quote numbers from the results."
+          actions={recAgent && <Badge tone={recAgent.source === "llm" ? "blue" : "amber"}>{recAgent.source}</Badge>}
+          className="approval-card"
+        >
+          <p className="m-0">{recommendation.summary}</p>
+          <BulletList items={recommendation.reasons} />
+          {recommendation.tradeoffs?.length > 0 && (
+            <>
+              <h3>Trade-offs</h3>
+              <BulletList items={recommendation.tradeoffs} />
+            </>
+          )}
+          {recAgent?.rejected?.length > 0 && (
+            <p className="muted text-sm">
+              ▲ The LLM answer was rejected ({recAgent.rejected.map((x) => x.reason).join("; ")}); the rules answer is shown.
+            </p>
+          )}
+        </Card>
+      )}
+
+      <Card title="Models" subtitle="CV scores come from the training split; the holdout column is the 20% test split, never used for tuning.">
+        <Leaderboard rows={rows} runId={run.id} />
+      </Card>
+
+      {shown && (
+        <Card
+          title={`Holdout results: ${shown.label}`}
+          actions={
+            <select value={shown.algorithm} onChange={(e) => setPicked(e.target.value)} aria-label="Model">
+              {rows
+                .filter((r) => r.rank)
+                .map((r) => (
+                  <option key={r.algorithm} value={r.algorithm}>
+                    {r.label}
+                  </option>
+                ))}
+            </select>
+          }
+        >
+          <HoldoutMetrics metrics={shown.test_metrics} />
+          {Object.keys(shown.params || {}).length > 0 && (
+            <>
+              <h3>Best hyperparameters</h3>
+              <DataTable columns={["Parameter", "Value"]} rows={Object.entries(shown.params).map(([k, v]) => [k, String(v)])} maxHeight={240} />
+            </>
+          )}
+        </Card>
+      )}
+
+      {evaluation.importance?.length > 0 && (
+        <Card
+          title={`What drives the best model (${best?.label})`}
+          subtitle={`Permutation importance on the holdout set: how much ${evaluation.metric} drops when a column is shuffled.`}
+        >
+          <HBars
+            data={evaluation.importance}
+            labelKey="feature"
+            valueKey="importance"
+            render={(d) => (
+              <>
+                <strong>{d.feature}</strong>
+                <div>
+                  {d.importance.toFixed(4)} ± {d.std.toFixed(4)}
+                </div>
+              </>
+            )}
+          />
+        </Card>
+      )}
+
+      {(evaluation.notes?.length > 0 || Object.keys(evaluation.excluded_columns || {}).length > 0) && (
+        <Card title="Data notes">
+          <BulletList
+            items={[
+              ...(evaluation.notes || []),
+              ...Object.entries(evaluation.excluded_columns || {}).map(([c, why]) => `${c} left out: ${why}`),
+            ]}
+          />
+        </Card>
+      )}
+    </>
+  );
+}
+
+function HoldoutMetrics({ metrics }) {
+  if (!metrics || !Object.keys(metrics).length) return <p className="muted">Not evaluated.</p>;
+  const plain = Object.entries(metrics).filter(([, v]) => typeof v === "number" || v === null);
+  const cm = metrics.confusion_matrix;
+  const res = metrics.residuals;
+  return (
+    <>
+      <div className="stat-grid">
+        {plain.map(([k, v]) => (
+          <Stat key={k} label={k} value={v == null ? "n/a" : Number.isInteger(v) ? v : v.toFixed(4)} />
+        ))}
+      </div>
+      {cm && (
+        <>
+          <h3>Confusion matrix (rows: actual, columns: predicted)</h3>
+          <div className="table-wrap">
+            <table className="w-auto">
+              <thead>
+                <tr>
+                  <th />
+                  {cm.labels.map((l) => (
+                    <th key={l}>{l}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {cm.matrix.map((row, i) => (
+                  <tr key={i}>
+                    <th>{cm.labels[i]}</th>
+                    {row.map((v, j) => (
+                      <td key={j} className={i === j ? "font-semibold" : "muted"}>
+                        {v}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {res && (
+        <p className="muted text-sm">
+          Residuals (actual − predicted): mean {res.mean.toFixed(3)}, std {res.std.toFixed(3)}, 95% of errors within ±{res.p95_abs.toFixed(3)}.
+        </p>
+      )}
+    </>
+  );
+}

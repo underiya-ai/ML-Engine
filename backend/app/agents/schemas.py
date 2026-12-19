@@ -163,3 +163,38 @@ class ReviewDecision(BaseModel):
     target_column: str | None
     problem_type: ProblemType
     target_changed_by_user: bool
+
+
+# --- Phase 5: Feature Engineering ---------------------------------------------
+
+class FeatureAction(BaseModel):
+    op: Literal["date_parts", "ratio", "difference", "sum", "product"]
+    columns: list[str] = Field(min_length=1, max_length=2)
+    name: str | None = Field(default=None, description="New column name (not used for date_parts)")
+    reason: str = ""
+
+
+class FeaturePlan(BaseModel):
+    actions: list[FeatureAction]
+
+
+# --- Phase 5: Model Selection -------------------------------------------------
+
+class ModelChoice(BaseModel):
+    algorithm: str
+    reason: str = ""
+
+
+class ModelSelection(BaseModel):
+    models: list[ModelChoice]
+    metric: str
+    reason: str = ""
+
+
+# --- Phase 5: Recommendation (explains a choice; every number comes from code) --
+
+class Recommendation(BaseModel):
+    algorithm: str
+    summary: str
+    reasons: list[str] = Field(default_factory=list)
+    tradeoffs: list[str] = Field(default_factory=list)

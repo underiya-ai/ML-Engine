@@ -70,6 +70,9 @@ def final_report(state: WorkflowState) -> dict:
             "fallback_agents": sorted(n for n, a in agents.items() if a["source"] == "fallback"),
             "rejected_items": sum(a["rejected"] for a in agents.values()),
             "stages": {stage: data.get("report") for stage, data in state.artifacts.items()},
+            "training": state.training,
+            "evaluation": state.evaluation,
+            "recommendation": (state.agents.get("recommendation") or {}).get("output"),
         }
         step.output = report
     return {"report": report}

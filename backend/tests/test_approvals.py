@@ -15,6 +15,8 @@ from app.models import AgentRun, ApprovalRequest, Workflow
 from app.services import workflows as workflow_service
 from app.workflows import runtime
 
+from tests.helpers import approve_plans
+
 
 def _start_and_review(client, alice, columns_to_remove=("PassengerId",)):
     dataset_id = alice.upload().json()["id"]
@@ -57,20 +59,21 @@ def test_every_plan_waits_for_a_human_and_survives_restart(client, register):
     assert any(s["column"] == "Age" and s["action"] == "fill_missing" for s in detail["payload"]["steps"])
 
     seen = []
-    for expected in ("approve_cleaning", "approve_encoding", "approve_scaling"):
+    for expected in ("approve_cleaning", "approve_encoding", "approve_scaling", "approve_training"):
         assert snap["current_step"] == expected
         seen.append(snap["approval_id"])
         runtime.shutdown()                                     # "server restart" at every gate
         snap = _decide(client, alice, snap["approval_id"])
     assert snap["status"] == "completed", snap["error"]
     assert [o["stage"] for o in snap["output_versions"]] == ["cleaned", "encoded", "scaled"]
-    assert set(snap["approved"]) == {"cleaning_plan", "encoding_plan", "scaling_plan"}
+    assert set(snap["approved"]) == {"cleaning_plan", "encoding_plan", "scaling_plan", "training_plan"}
 
-    assert client.get("/api/v1/approvals?status=all", headers=alice.headers()).json()["total"] == 4
+    assert client.get("/api/v1/approvals?status=all", headers=alice.headers()).json()["total"] == 5
     assert client.get("/api/v1/approvals?status=bogus", headers=alice.headers()).status_code == 422
     approved = client.get("/api/v1/approvals?status=approved", headers=alice.headers()).json()
-    assert approved["total"] == 4                              # review + 3 plans
-    assert {a["kind"] for a in approved["items"]} == {"review", "cleaning_plan", "encoding_plan", "scaling_plan"}
+    assert approved["total"] == 5                              # review + 4 plans
+    assert {a["kind"] for a in approved["items"]} == {"review", "cleaning_plan", "encoding_plan", "scaling_plan",
+                                                      "training_plan"}
     for approval_id in seen:
         record = _approval(client, alice, approval_id)
         assert record["status"] == "approved" and record["decided_by"] == alice.user["id"]
@@ -130,7 +133,7 @@ def test_a_valid_edit_is_what_actually_runs(client, register):
     encoding_id = snap["approval_id"]
     snap = _decide(client, alice, encoding_id, plan={"actions": [{"column": "Sex", "method": "label"}]})
     assert _approval(client, alice, encoding_id)["edited"] is True
-    snap = _decide(client, alice, snap["approval_id"])
+    snap = approve_plans(client, alice, _decide(client, alice, snap["approval_id"]))
     assert snap["status"] == "completed", snap["error"]
     encoded = pd.read_csv(io.StringIO(
         client.get(f"/api/v1/workflows/{snap['id']}/artifacts/encoded", headers=alice.headers()).text))
@@ -196,7 +199,7 @@ def test_retry_continues_from_the_checkpoint(client, register, monkeypatch):
     assert [o["stage"] for o in snap["output_versions"]] == ["cleaned", "encoded"]
 
     assert client.post(f"/api/v1/workflows/{failed['id']}/retry", headers=alice.headers()).status_code == 409
-    done = _decide(client, alice, snap["approval_id"])
+    done = approve_plans(client, alice, _decide(client, alice, snap["approval_id"]))
     assert done["status"] == "completed", done["error"]
 
 

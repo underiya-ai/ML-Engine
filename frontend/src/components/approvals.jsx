@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Badge, Card } from "./ui";
+import { TrainingEditor } from "./training";
 
 // Phase 4: one editor per approval kind, shared by the Pipeline page and the Approval Center.
 // The server validates every edit with the same rules as an agent's plan; its reasons are shown here.
@@ -9,6 +10,7 @@ export const KIND_LABEL = {
   cleaning_plan: "Cleaning plan",
   encoding_plan: "Encoding plan",
   scaling_plan: "Scaling plan",
+  training_plan: "Training: models & budget",
 };
 
 export const STATUS_TONE = {
@@ -84,6 +86,7 @@ export function ApprovalPanel({ payload, onDecide, busy, error }) {
     </>
   );
 
+  if (kind === "training_plan") return <TrainingEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "cleaning_plan") return <CleaningEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "encoding_plan" || kind === "scaling_plan")
     return <MethodEditor payload={payload} decide={decide} footer={footer} />;

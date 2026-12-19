@@ -6,10 +6,15 @@ matplotlib
 scikit-learn
 seaborn
 ydata-profiling
-setuptools<81  # ydata-profiling abhi bhi pkg_resources import karta hai
+setuptools<81  # ydata-profiling still imports pkg_resources
 polars
 pyarrow
-optuna  # for Hyperparameter optimization
+optuna  # hyperparameter optimization
+xgboost>=3.0
+lightgbm>=4.5
+catboost>=1.2
+joblib
+threadpoolctl
 
 # LLM / Agents
 langchain

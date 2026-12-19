@@ -67,7 +67,7 @@ def test_pipeline_pauses_survives_restart_and_completes(client, register):
         decided = db.scalars(select(AuditLog.action).where(AuditLog.action == "approval.approved",
                                                            AuditLog.details["workflow_id"].astext == run["id"])).all()
     assert "workflow.start" in actions
-    assert len(decided) == 4  # review + cleaning + encoding + scaling
+    assert len(decided) == 5  # review + cleaning + encoding + scaling + training
 
 
 def test_failed_node_marks_workflow_failed(client, register, monkeypatch):

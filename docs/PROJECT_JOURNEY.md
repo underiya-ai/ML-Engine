@@ -213,3 +213,29 @@ Design: [phases/PHASE_4_DESIGN.md](phases/PHASE_4_DESIGN.md)
 - "Approval" ek DB record hai, sirf graph ka pause nahi. Isse history, audit, expiry aur Approval Center ek query se milte hain.
 - Validate pehle, resume baad mein: galat edit pe run wahin ruka rehta hai, kuch nahi chalta.
 
+
+## Phase 5: Autonomous ML Pipeline (19 Dec 2026)
+
+Design: [phases/PHASE_5_DESIGN.md](phases/PHASE_5_DESIGN.md)
+
+### Kya bana
+| Kaam | Tool | Kahan |
+|---|---|---|
+| Background jobs: queue, worker process, heartbeat, mara worker = job wapas queue mein | Postgres `jobs` table + `FOR UPDATE SKIP LOCKED` | `app/jobs/`, `app/worker.py` |
+| Live log, Stop button, notifications | `workflow_events` (seq cursor), cooperative stop, `notifications` table | `app/jobs/events.py`, `signals.py`, `app/services/models.py` |
+| Leakage-free preprocessing: approved plans → per-column pipeline, sirf train data pe fit | scikit-learn `ColumnTransformer` + `Pipeline` | `app/ml/data.py`, `transformers.py` |
+| Feature engineering agent (ratio, sum, date parts...) | LLM plan + validator | `app/agents/tabular/features.py`, `app/ml/features.py` |
+| Dataset complexity profile + rules shortlist + model selection agent | linear vs tree quick test, size rules | `app/ml/complexity.py`, `model_selection.py` |
+| Training approval: user models chunta hai (rules ke bahar wale bhi, warning ke saath), metric, budget, folds | LangGraph gate + validator | `training_gate.py` |
+| 14 algorithms, CV + Optuna, successive halving, budget | sklearn, XGBoost, LightGBM, CatBoost, Optuna | `app/ml/models.py`, `train.py` |
+| Holdout evaluation, saved model file, permutation importance | joblib, sklearn | `app/ml/evaluate.py`, `training.py` |
+| Recommendation agent (tie ke andar hi, number check) | LLM + validator | `recommendation.py` |
+| UI: training editor, live panel, leaderboard, results, bell | React + TanStack Query + Recharts | `components/training.jsx`, `notifications.jsx` |
+| Tests | pytest | `tests/test_jobs.py`, `tests/test_training.py` (91 total) |
+
+### Seekh
+- **Windows + OpenMP:** XGBoost, LightGBM aur sklearn teeno ek process mein crash kar sakte the. Sabse pehle smoke test kiya: teeno `vcomp140` use karte hain, koi takraav nahi. CatBoost ko `allow_writing_files=False` dena padta hai, warna woh `catboost_info/` folder bana deta hai.
+- **LangGraph stream todne se chalta subgraph nahi rukta.** Isliye Stop ka check har agent ki shuruaat mein hai.
+- **Leakage:** Phase 3-4 mein scaler poore data pe fit hota tha. Ab pehle split, phir fit, sirf train pe. Test isse check karta hai.
+- **Imaandari:** UI ka har number database se aata hai. LLM ka text bhi check hota hai: jo number results mein nahi, woh poora jawab reject.
+- **Windows path limit:** model files gehre folder mein jaati hain, isliye `STORAGE_ROOT` 55 characters tak seemit kiya, aur startup pe check hota hai.

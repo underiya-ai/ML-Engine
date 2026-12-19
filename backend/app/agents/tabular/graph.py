@@ -7,7 +7,10 @@ START → data_profiler → data_quality → column_roles → problem_identifica
       → outliers       ┘
       → data_cleaning → approve_cleaning (⏸) → cleaning_executor
       → encoding      → approve_encoding (⏸) → encoding_executor
-      → scaling       → approve_scaling  (⏸) → scaling_executor → END
+      → scaling       → approve_scaling  (⏸) → scaling_executor
+      → feature_engineering → model_selection (complexity profile + shortlist)
+      → approve_training (⏸ the user picks the models, budget, metric, features)
+      → training (CV + Optuna, live leaderboard) → evaluation (holdout) → recommendation → END
 
 Agents only plan (validated Pydantic output); executors are deterministic pandas / sklearn
 and run only the plan a human approved (possibly edited). Rejecting at any gate ends the
@@ -18,12 +21,14 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from app.agents.base import run_agent, step_run
+from app.core.json_utils import to_jsonable
 from app.agents.categorical_executor import categorical_handling_node
 from app.agents.guards import check_target_preserved
 from app.agents.scaling_executor import scaling_executor_node
 from app.agents.schemas import ReviewDecision
-from app.agents.tabular import (cleaning, column_roles, encoding, gates, missing_values, outliers, problem,
-                                profiler, quality, scaling)
+from app.agents.tabular import (cleaning, column_roles, encoding, features, gates, missing_values,
+                                model_selection, outliers, problem, profiler, quality, recommendation, scaling,
+                                training)
 from app.agents.tabular.context import column_profiles, load_profile, output
 from app.agents.tabular.rules import HIGH_MISSING_PCT, can_be_target, problem_type_for
 from app.services.cleaning import clean_dataset
@@ -34,12 +39,18 @@ from app.workflows.ml_state import WorkflowState
 REVIEW_NODE = "human_review"
 SPECS = {spec.name: spec for spec in (profiler.SPEC, quality.SPEC, column_roles.SPEC, problem.SPEC,
                                       missing_values.SPEC, outliers.SPEC, cleaning.SPEC, encoding.SPEC,
-                                      scaling.SPEC)}
+                                      scaling.SPEC, features.SPEC, model_selection.SPEC, recommendation.SPEC)}
+# Agents whose evidence the next step needs (the training approval shows the complexity profile)
+KEEP_EVIDENCE = {"model_selection"}
 
 
 def agent_node(name: str):
     def node(state: WorkflowState) -> dict:
-        return {"agents": {name: run_agent(SPECS[name], state).as_state()}}
+        outcome = run_agent(SPECS[name], state)
+        result = outcome.as_state()
+        if name in KEEP_EVIDENCE:
+            result["evidence"] = to_jsonable(outcome.evidence)
+        return {"agents": {name: result}}
     node.__name__ = name
     return node
 
@@ -181,6 +192,8 @@ def build_tabular_graph():
     graph.add_node(REVIEW_NODE, human_review)
     for kind, node in gates.GATE_NODES.items():
         graph.add_node(node, gates.gate_node(kind))
+    graph.add_node("training", training.training)
+    graph.add_node("evaluation", training.evaluation)
     graph.add_node("cleaning_executor", cleaning_executor)
     graph.add_node("encoding_executor", encoding_executor)
     graph.add_node("scaling_executor", scaling_executor)
@@ -197,11 +210,15 @@ def build_tabular_graph():
     for plan_node, kind, executor, following in (
         ("data_cleaning", "cleaning_plan", "cleaning_executor", "encoding"),
         ("encoding", "encoding_plan", "encoding_executor", "scaling"),
-        ("scaling", "scaling_plan", "scaling_executor", END),
+        ("scaling", "scaling_plan", "scaling_executor", "feature_engineering"),
+        ("model_selection", "training_plan", "training", "evaluation"),
     ):
         gate = gates.GATE_NODES[kind]
         graph.add_edge(plan_node, gate)
         graph.add_conditional_edges(gate, gates.route_after(kind, executor), [executor, END])
         graph.add_edge(executor, following)
+    graph.add_edge("feature_engineering", "model_selection")
+    graph.add_edge("evaluation", "recommendation")
+    graph.add_edge("recommendation", END)
 
     return graph.compile()  # the parent graph's checkpointer is used

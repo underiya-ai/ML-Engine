@@ -1,6 +1,6 @@
 """Shared test helpers."""
 
-GATE_STEPS = ("approve_cleaning", "approve_encoding", "approve_scaling")
+GATE_STEPS = ("approve_cleaning", "approve_encoding", "approve_scaling", "approve_training")
 
 
 def approve_plans(client, user, snapshot: dict) -> dict:

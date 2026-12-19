@@ -16,10 +16,11 @@ shows what really happened (source llm / rules / fallback, model, attempts, dura
 
 import json
 import logging
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Generic, TypeVar
 
 from pydantic import BaseModel
@@ -28,6 +29,7 @@ from sqlalchemy import update
 from app.core import llm
 from app.core.json_utils import to_jsonable
 from app.db.session import get_sessionmaker
+from app.jobs import events, signals
 from app.models import AgentRun
 
 
@@ -91,17 +93,37 @@ def _ids(state) -> tuple[uuid.UUID, uuid.UUID] | None:
     return uuid.UUID(str(workflow_id)), uuid.UUID(str(organization_id))
 
 
+_clock_lock = threading.Lock()
+_last_start = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _monotonic_now() -> datetime:
+    """Strictly increasing start times: the Windows clock can return the same value for two quick agents,
+    and the timeline is ordered by started_at."""
+    global _last_start
+    with _clock_lock:
+        now = datetime.now(timezone.utc)
+        if now <= _last_start:
+            now = _last_start + timedelta(microseconds=1)
+        _last_start = now
+        return now
+
+
 def _start_run(name: str, version: int, state) -> uuid.UUID | None:
     ids = _ids(state)
     if ids is None:
         return None
+    # Safe point: a Stop or a worker shutdown takes effect before the next agent starts.
+    # (Breaking out of the graph stream alone does not stop a subgraph that is mid-run.)
+    signals.check(ids[0])
     run = AgentRun(
         id=uuid.uuid4(), workflow_id=ids[0], organization_id=ids[1], agent=name,
-        agent_version=version, status="running", attempts=0, started_at=datetime.now(timezone.utc),
+        agent_version=version, status="running", attempts=0, started_at=_monotonic_now(),
     )
     with get_sessionmaker()() as db:
         db.add(run)
         db.commit()
+    events.emit(ids[0], ids[1], f"{name} started", step=name)
     return run.id
 
 
@@ -110,8 +132,19 @@ def _finish_run(run_id: uuid.UUID | None, started: float, **values) -> None:
         return
     values["duration_ms"] = int((time.perf_counter() - started) * 1000)
     with get_sessionmaker()() as db:
-        db.execute(update(AgentRun).where(AgentRun.id == run_id).values(**values))
+        row = db.execute(update(AgentRun).where(AgentRun.id == run_id).values(**values)
+                         .returning(AgentRun.workflow_id, AgentRun.organization_id, AgentRun.agent)).one()
         db.commit()
+    status, source = values.get("status"), values.get("source")
+    detail = f"{source}" + (f", {values['model']}" if values.get("model") else "") + f", {values['duration_ms']} ms"
+    if status == "failed":
+        events.emit(row.workflow_id, row.organization_id, f"{row.agent} failed: {(values.get('error') or '')[:300]}",
+                    step=row.agent, level="error")
+    else:
+        rejected = len(values.get("rejected") or [])
+        events.emit(row.workflow_id, row.organization_id,
+                    f"{row.agent} finished ({detail})" + (f", {rejected} item(s) rejected" if rejected else ""),
+                    step=row.agent, level="warning" if source == "fallback" else "info")
 
 
 # --- the runner --------------------------------------------------------------

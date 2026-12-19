@@ -14,6 +14,7 @@ import Insights from "./pages/Insights";
 import ProfileReport from "./pages/ProfileReport";
 import Pipeline from "./pages/Pipeline";
 import Approvals from "./pages/Approvals";
+import { NotificationBell } from "./components/notifications";
 
 // Every feature has its own section
 const SECTIONS = [
@@ -195,7 +196,11 @@ function Layout() {
           ))}
         </nav>
 
-        <div className="mt-auto border-t border-slate-700 pt-4 text-sm">
+        <div className="mt-auto">
+          <NotificationBell />
+        </div>
+
+        <div className="border-t border-slate-700 pt-4 text-sm">
           <div className="truncate font-medium text-slate-100">{user?.full_name}</div>
           <div className="truncate text-slate-400">{user?.email}</div>
           <div className="mt-1 flex items-center justify-between">

@@ -13,6 +13,7 @@ from app.schemas.common import Page
 from app.schemas.datasets import ResumeWorkflowRequest, StartWorkflowRequest, WorkflowListItem
 from app.services import datasets as dataset_service
 from app.services import versions
+from app.services import models as model_service
 from app.services import workflows as workflow_service
 
 
@@ -91,10 +92,33 @@ def retry_workflow(workflow_id: uuid.UUID, request: Request, ctx: Writer, db: Db
 @router.post("/{workflow_id}/cancel")
 def cancel_workflow(workflow_id: uuid.UUID, request: Request, ctx: Writer, db: DbSession,
                     body: CancelRequest | None = None):
-    """Paused or failed run -> cancelled (its open approval too). Versions already created stay."""
+    """
+    Paused, failed or queued run -> cancelled (its open approval too). A running run stops at
+    its next safe point (between steps / training trials). Versions and models already made stay.
+    """
     workflow = workflow_service.cancel(db, ctx, _workflow(db, ctx, workflow_id), client_ip(request),
                                        comment=body.comment if body else None)
     return workflow_service.snapshot(db, workflow)
+
+
+@router.get("/{workflow_id}/events")
+def list_events(workflow_id: uuid.UUID, ctx: Reader, db: DbSession, after: int = Query(0, ge=0),
+                limit: int = Query(500, ge=1, le=1000)):
+    """Live log, oldest first. Pass the last seq you have as `after` to get only new lines."""
+    return workflow_service.events_after(db, _workflow(db, ctx, workflow_id), after, limit)
+
+
+@router.get("/{workflow_id}/models")
+def list_models(workflow_id: uuid.UUID, ctx: Reader, db: DbSession):
+    """Leaderboard: every model of the run, best first (live while training runs)."""
+    return model_service.leaderboard(db, _workflow(db, ctx, workflow_id))
+
+
+@router.get("/{workflow_id}/models/{algorithm}/download")
+def download_model(workflow_id: uuid.UUID, algorithm: str, ctx: Reader, db: DbSession):
+    """The fitted pipeline (preprocessing + model) as a joblib file."""
+    path = model_service.model_file(db, _workflow(db, ctx, workflow_id), algorithm)
+    return FileResponse(path, media_type="application/octet-stream", filename=f"{algorithm}.joblib")
 
 
 @router.get("/{workflow_id}/agents")

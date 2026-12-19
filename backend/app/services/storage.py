@@ -107,8 +107,10 @@ def get_storage() -> LocalStorage:
 
 
 # Longest key the app writes, relative to storage_root:
-# {org}/{workspace}/datasets/{dataset}/workflows/{workflow}/encoded.parquet.part
-LONGEST_KEY = len("/".join(["0" * 36, "0" * 36, "datasets", "0" * 36, "workflows", "0" * 36, "encoded.parquet.part"]))
+# {org}/{workspace}/datasets/{dataset}/workflows/{workflow}/models/hist_gradient_boosting.joblib
+# (Phase 5; before that: .../workflows/{workflow}/encoded.parquet.part)
+LONGEST_KEY = len("/".join(["0" * 36, "0" * 36, "datasets", "0" * 36, "workflows", "0" * 36, "models",
+                            "hist_gradient_boosting.joblib"]))
 WINDOWS_MAX_PATH = 259  # 260 including the terminating NUL
 
 

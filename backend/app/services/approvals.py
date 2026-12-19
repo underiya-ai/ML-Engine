@@ -9,7 +9,6 @@ recorded (who, when, what was finally applied) and the graph resumed from its ch
 import uuid
 from datetime import datetime, timezone
 
-from langgraph.types import Command
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -111,8 +110,7 @@ def _gate_resume(kind: str, workflow: Workflow, decision: dict) -> tuple[dict, d
     final, errors = gates.validate_edit(kind, state, decision.get("plan"))
     if errors:
         raise BadRequest("The edited plan breaks the platform rules", code="invalid_plan", details=errors)
-    proposed = (state.agents.get(gates.PLAN_AGENT[kind]) or {}).get("output", {}).get("actions", [])
-    edited = final != proposed
+    edited = final != gates.proposed_plan(kind, state)
     value = {"action": "approve", "kind": kind, "plan": decision.get("plan"), "comment": decision.get("comment")}
     return value, {"action": "approve", "actions": final}, edited
 
@@ -177,8 +175,6 @@ def decide(db: Session, ctx: TenantContext, approval: ApprovalRequest, decision:
         db.commit()
         return workflow
 
-    workflow.status = "running"
-    db.commit()
     # Keyed by interrupt id: the value can only answer this question, never a later gate
-    wf._run(db, workflow, Command(resume={approval.interrupt_id: resume_value}))
+    wf.dispatch(db, workflow, {"resume": {approval.interrupt_id: resume_value}})
     return workflow

@@ -17,8 +17,13 @@ os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+psycopg://postgres@127.0.0.1:54329/aml_test"
 )
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-1234567890"
-os.environ["STORAGE_ROOT"] = tempfile.mkdtemp(prefix="aml-test-storage-")
+# Short root: model files sit deep in the tree and Windows paths stop at 260 characters
+_short_temp = min((d for d in (Path.home() / "AppData" / "Local" / "Temp", Path(tempfile.gettempdir())) if d.is_dir()),
+                  key=lambda d: len(str(d)))
+os.environ["STORAGE_ROOT"] = tempfile.mkdtemp(prefix="aml-", dir=_short_temp)
 os.environ["RATE_LIMIT_ENABLED"] = "false"
+os.environ["TRAINING_BUDGET_CAP_SECONDS"] = "3"  # training tests stay fast
+os.environ["RUN_JOBS_INLINE"] = "true"  # jobs run inside the request; worker tests switch it off
 
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402

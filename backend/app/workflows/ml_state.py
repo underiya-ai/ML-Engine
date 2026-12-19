@@ -36,4 +36,7 @@ class WorkflowState(BaseModel):
     approved: Annotated[dict[str, dict], merge] = Field(default_factory=dict)  # gate kind -> applied plan
     cancelled: dict | None = None  # set when the user rejects at a gate
     artifacts: Annotated[dict[str, dict], merge] = Field(default_factory=dict)  # stage -> {"path", "report"}
+    # Phase 5: what training produced (leaderboard summary) and what evaluation found
+    training: dict | None = None
+    evaluation: dict | None = None
     report: dict | None = None

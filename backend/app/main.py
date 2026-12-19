@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from slowapi.errors import RateLimitExceeded
 from fastapi.responses import JSONResponse
 
-from app.api.v1 import approvals, auth, datasets, organizations, workflows, workspaces
+from app.api.v1 import approvals, auth, datasets, notifications, organizations, workflows, workspaces
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import org_id_var, request_id_var, setup_logging, user_id_var
@@ -80,7 +80,7 @@ def create_app() -> FastAPI:
             conn.execute(text("SELECT 1"))
         return {"status": "ok"}
 
-    for module in (auth, organizations, workspaces, datasets, workflows, approvals):
+    for module in (auth, organizations, workspaces, datasets, workflows, approvals, notifications):
         app.include_router(module.router, prefix=API_PREFIX)
 
     return app

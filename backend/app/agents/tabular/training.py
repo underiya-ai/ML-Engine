@@ -1,0 +1,172 @@
+"""
+Training and Evaluation nodes (deterministic; run in the worker).
+
+Training: CV + Optuna within the approved budget; every result goes to model_candidates as
+it happens (the live leaderboard). If the job is retried (worker died, shutdown), models
+that already finished are kept and only the rest is trained, within the remaining budget.
+
+Evaluation: final fit of every trained model on the whole training split, holdout metrics,
+the saved model file, and permutation importance for the best model.
+"""
+
+import os
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+
+from app.agents.base import step_run
+from app.agents.tabular import training_support as support
+from app.core.config import get_settings
+from app.db.session import get_sessionmaker
+from app.jobs import events, signals
+from app.ml import evaluate as ml_eval
+from app.ml import metrics as M
+from app.ml.models import ALGORITHMS
+from app.ml.train import Result, Trainer, TrainingPlan
+from app.models import ModelCandidate
+from app.services.storage import get_storage
+
+
+FINISHED = ("trained", "failed")
+
+
+def _plan(state) -> dict:
+    approved = state.approved.get("training_plan")
+    if approved is None:
+        raise RuntimeError("No approved training plan: training cannot run")
+    return approved["actions"]
+
+
+def _n_jobs() -> int:
+    return int(os.environ.get("AML_WORKER_CPUS") or max(1, (os.cpu_count() or 2) - 1))
+
+
+def _ids(state):
+    return uuid.UUID(state.workflow_id), uuid.UUID(state.organization_id)
+
+
+def _upsert(state, algorithm: str, **values) -> None:
+    workflow_id, organization_id = _ids(state)
+    row = {"id": uuid.uuid4(), "workflow_id": workflow_id, "organization_id": organization_id,
+           "algorithm": algorithm, **values}
+    stmt = insert(ModelCandidate).values(**row)
+    stmt = stmt.on_conflict_do_update(constraint="uq_model_candidates_workflow_algorithm",
+                                      set_={k: stmt.excluded[k] for k in values})
+    with get_sessionmaker()() as db:
+        db.execute(stmt)
+        db.commit()
+
+
+def candidates(state) -> list[ModelCandidate]:
+    with get_sessionmaker()() as db:
+        return db.scalars(select(ModelCandidate).where(ModelCandidate.workflow_id == _ids(state)[0])).all()
+
+
+def _data(state, plan):
+    return support.prepare(state, support.features_named(state, plan["features"]), plan["exclude_columns"])
+
+
+def training(state) -> dict:
+    plan = _plan(state)
+    metric = plan["metric"]
+    with step_run("training", state) as step:
+        data, pre = _data(state, plan)
+        if len(data.X_train) < support.MIN_TRAIN_ROWS:
+            summary = {"skipped": f"only {len(data.X_train)} training rows; at least {support.MIN_TRAIN_ROWS} "
+                                  "are needed for meaningful scores", "metric": metric, "trained": []}
+            events.emit_for(state, f"Training skipped: {summary['skipped']}", step="training", level="warning")
+            step.output = summary
+            return {"training": summary}
+        earlier = {c.algorithm: c for c in candidates(state) if c.status in FINISHED}
+        spent = sum(c.fit_seconds or 0 for c in earlier.values())
+        todo = [m for m in plan["models"] if m not in earlier]
+        for algorithm in todo:
+            _upsert(state, algorithm, status="pending", metric=metric, reason=None)
+        if earlier:
+            events.emit_for(state, f"Continuing training: {len(earlier)} model(s) already finished are kept",
+                            step="training")
+
+        def on_result(result: Result) -> None:
+            _upsert(state, result.algorithm, status="training" if result.status == "pending" else result.status,
+                    reason=result.reason, metric=metric, cv_mean=M.to_display(metric, result.best),
+                    cv_std=result.best_std, baseline_score=M.to_display(metric, result.baseline),
+                    params=result.params, trials=result.trials, fit_seconds=round(result.seconds, 2))
+
+        budget = max(plan["budget_minutes"] * 60 - spent, 5)
+        cap = get_settings().training_budget_cap_seconds
+        if cap:
+            budget = min(budget, cap)
+        trainer = Trainer(data, pre, TrainingPlan(todo, metric, plan["cv_folds"], budget), _n_jobs(),
+                          on_event=lambda message, level="info", data=None: events.emit_for(
+                              state, message, step="training", level=level, data=data),
+                          on_result=on_result,
+                          should_stop=lambda: signals.stop_reason(state.workflow_id))
+        results = trainer.run() if todo else {}
+
+        rows = candidates(state)
+        summary = {
+            "metric": metric, "problem_type": data.problem_type, "budget_minutes": plan["budget_minutes"],
+            "trained": sorted(c.algorithm for c in rows if c.status == "trained"),
+            "failed": sorted(c.algorithm for c in rows if c.status == "failed"),
+            "stopped": sorted(c.algorithm for c in rows if c.status == "stopped"),
+            "trials": sum(c.trials or 0 for c in rows), "rows_train": len(data.X_train),
+            "rows_test": len(data.X_test) if data.X_test is not None else 0,
+            "kept_from_earlier_attempt": sorted(earlier), "ran_now": sorted(results),
+        }
+        if not summary["trained"]:
+            raise RuntimeError("No model could be trained: " + "; ".join(
+                f"{c.algorithm}: {c.reason}" for c in rows if c.reason) )
+        step.output = summary
+    return {"training": summary}
+
+
+def _sort_key(metric: str):
+    lower = metric in M.LOWER_IS_BETTER
+    return lambda c: (c.cv_mean if lower else -c.cv_mean)
+
+
+def evaluation(state) -> dict:
+    plan = _plan(state)
+    metric = plan["metric"]
+    with step_run("evaluation", state) as step:
+        if (state.training or {}).get("skipped"):
+            step.output = {"skipped": state.training["skipped"]}
+            return {"evaluation": {"skipped": state.training["skipped"], "metric": metric, "leaderboard": []}}
+        data, pre = _data(state, plan)
+        trainer = Trainer(data, pre, TrainingPlan([], metric, plan["cv_folds"], 0), _n_jobs(),
+                          on_event=lambda *a, **k: None, on_result=lambda r: None, should_stop=lambda: None)
+        trained = sorted((c for c in candidates(state) if c.status == "trained" and c.cv_mean is not None),
+                         key=_sort_key(metric))
+        model_dir = Path(state.output_dir) / "models"
+        root = get_storage().path("")
+        leaderboard, best_pipe = [], None
+        for rank, candidate in enumerate(trained, start=1):
+            signals.check(state.workflow_id)
+            pipe, report = ml_eval.final_fit(trainer, candidate.algorithm, candidate.params or {})
+            path = ml_eval.save(pipe, data, candidate.algorithm, metric, model_dir)
+            if rank == 1:
+                best_pipe = pipe
+            _upsert(state, candidate.algorithm, rank=rank, test_metrics=report,
+                    artifact_key=Path(path).resolve().relative_to(Path(root).resolve()).as_posix(),
+                    finished_at=datetime.now(timezone.utc))
+            events.emit_for(state, f"{ALGORITHMS[candidate.algorithm].label}: holdout {metric} "
+                                   f"{report.get(metric)}", step="evaluation")
+            leaderboard.append({"rank": rank, "algorithm": candidate.algorithm,
+                                "label": ALGORITHMS[candidate.algorithm].label,
+                                "family": ALGORITHMS[candidate.algorithm].family,
+                                "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std,
+                                "trials": candidate.trials, "fit_seconds": candidate.fit_seconds,
+                                "holdout": {k: v for k, v in report.items() if not isinstance(v, (dict, list))}})
+        importance = ml_eval.importance(best_pipe, data, metric) if best_pipe is not None else []
+        if importance:
+            _upsert(state, trained[0].algorithm, details={"importance": importance})
+        summary = {"metric": metric, "lower_is_better": metric in M.LOWER_IS_BETTER,
+                   "problem_type": data.problem_type, "leaderboard": leaderboard,
+                   "best": leaderboard[0]["algorithm"] if leaderboard else None, "importance": importance,
+                   "notes": data.notes, "excluded_columns": data.excluded, "new_features": data.new_features,
+                   "classes": [str(c) for c in data.classes] if data.classes else None}
+        step.output = summary
+    return {"evaluation": summary}

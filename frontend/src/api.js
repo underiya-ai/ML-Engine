@@ -160,4 +160,13 @@ export const api = {
   listWorkflows: (datasetId) => request(`/workflows?limit=50${datasetId ? `&dataset_id=${datasetId}` : ""}`),
   downloadArtifact: (id, stage, format = "csv") =>
     downloadFile(`/workflows/${id}/artifacts/${stage}?format=${format}`, `${stage}.${format}`),
+
+  // training (Phase 5): live log, leaderboard, model files
+  events: (id, after = 0) => request(`/workflows/${id}/events?after=${after}`),
+  models: (id) => request(`/workflows/${id}/models`),
+  downloadModel: (id, algorithm) => downloadFile(`/workflows/${id}/models/${algorithm}/download`, `${algorithm}.joblib`),
+
+  // notifications
+  notifications: () => request("/notifications?limit=30"),
+  markNotificationsRead: (ids) => request("/notifications/read", json("POST", { ids: ids || null })),
 };

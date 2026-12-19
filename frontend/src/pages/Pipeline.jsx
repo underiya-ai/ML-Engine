@@ -18,6 +18,7 @@ import {
   Tabs,
 } from "../components/ui";
 import { ApprovalPanel, KIND_LABEL, ROLE_TONE } from "../components/approvals";
+import { LivePanel, TrainingResults } from "../components/training";
 
 // Phase 3 orchestrator: each step lists the agents / executors that belong to it
 const ML_STEPS = [
@@ -26,8 +27,13 @@ const ML_STEPS = [
   { id: "plan", label: "Missing & outliers", agents: ["missing_values", "outliers"], note: "Two agents in parallel" },
   { id: "clean", label: "Cleaning", agents: ["data_cleaning", "approve_cleaning", "cleaning_executor"], note: "Plan → your approval → pandas" },
   { id: "encode", label: "Encoding", agents: ["encoding", "approve_encoding", "encoding_executor"], note: "Plan → your approval → sklearn" },
-  { id: "scale", label: "Scaling", agents: ["scaling", "approve_scaling", "scaling_executor", "final_report"], note: "Plan → your approval → sklearn" },
+  { id: "scale", label: "Scaling", agents: ["scaling", "approve_scaling", "scaling_executor"], note: "Plan → your approval → sklearn" },
+  { id: "select", label: "Models", agents: ["feature_engineering", "model_selection", "approve_training"], note: "Features → model shortlist → your choice" },
+  { id: "train", label: "Training", agents: ["training", "evaluation"], note: "CV + Optuna in a worker → holdout test" },
+  { id: "recommend", label: "Recommendation", agents: ["recommendation", "final_report"], note: "Best model, rule-checked" },
 ];
+
+const ACTIVE = ["queued", "running"];
 
 // Phase 1-2 runs (type tabular_prep) keep their original steps
 const LEGACY_STEPS = [
@@ -79,11 +85,13 @@ export default function Pipeline() {
     queryFn: () => api.getWorkflow(activeId),
     enabled: !!activeId,
     retry: false,
-    refetchInterval: (query) => (query.state.data?.status === "running" ? 3000 : false),
+    // The run continues in a background worker: poll while it is queued or running
+    refetchInterval: (query) => (ACTIVE.includes(query.state.data?.status) ? 2000 : false),
   });
 
   const onRun = (data) => {
     setWorkflow(selected.id, data.id);
+    queryClient.invalidateQueries({ queryKey: ["models", data.id] });
     queryClient.setQueryData(["workflow", data.id], data);
     queryClient.invalidateQueries({ queryKey: ["workflows", selected.id] });
     // Finished stages are new dataset versions: refresh the dataset list and version picker
@@ -123,6 +131,7 @@ export default function Pipeline() {
   const steps = legacy ? LEGACY_STEPS : ML_STEPS;
   const index = data ? (legacy ? legacyStepIndex(data) : mlStepIndex(data)) : -1;
   const current = busy ? (start.isPending ? 0 : index) : index;
+  const working = busy || ACTIVE.includes(data?.status);
   const columns = (versionInfo?.schema || []).map((c) => c.name);
 
   return (
@@ -144,7 +153,7 @@ export default function Pipeline() {
                   ))}
                 </select>
               </label>
-              <button className="button" disabled={busy || !version} onClick={() => start.mutate()}>
+              <button className="button" disabled={working || !version} onClick={() => start.mutate()}>
                 {data ? `Start new run on v${version}` : `Start pipeline on v${version}`}
               </button>
             </div>
@@ -154,7 +163,7 @@ export default function Pipeline() {
 
       <ol className="stepper">
         {steps.map((s, i) => {
-          const state = i < current ? "done" : i === current ? (busy ? "running" : "current") : "todo";
+          const state = i < current ? "done" : i === current ? (working ? "running" : "current") : "todo";
           return (
             <li key={s.id} className={`step step-${state}`}>
               <span className="step-dot">{state === "done" ? "✔" : i + 1}</span>
@@ -167,9 +176,9 @@ export default function Pipeline() {
         })}
       </ol>
 
-      {start.isPending && <Loader text="Routing the dataset, profiling it and identifying column roles and the target..." />}
-      {decide.isPending && <Loader text="Applying your decision and running until the next approval..." />}
-      {retry.isPending && <Loader text="Retrying from the last checkpoint (finished agents do not run again)..." />}
+      {start.isPending && <Loader text="Queuing the run..." />}
+      {decide.isPending && <Loader text="Saving your decision..." />}
+      {retry.isPending && <Loader text="Queuing a retry from the last checkpoint (finished agents do not run again)..." />}
       <ErrorBox error={start.error?.message || retry.error?.message || cancel.error?.message} />
       {decide.error && !decide.error.details?.length && <ErrorBox error={decide.error.message} />}
       <ErrorBox error={run.error?.message} />
@@ -236,7 +245,15 @@ export default function Pipeline() {
               {data.column_identifier && !data.interrupt && <RolesCard identifier={data.column_identifier} />}
             </>
           ) : (
-            <MLRun run={data} canApprove={canApprove} onDecide={(d) => decide.mutate(d)} decideError={decide.error} />
+            <MLRun
+              run={data}
+              canApprove={canApprove}
+              onDecide={(d) => decide.mutate(d)}
+              decideError={decide.error}
+              canStop={canRun}
+              onStop={() => window.confirm("Stop this run? Models already trained are kept.") && cancel.mutate()}
+              stopping={cancel.isPending}
+            />
           )}
         </>
       )}
@@ -248,11 +265,19 @@ export default function Pipeline() {
 // Phase 3 orchestrator run
 // ---------------------------------------------------------------------------
 
-function MLRun({ run, canApprove, onDecide, decideError }) {
-  const [tab, setTab] = useState("overview");
+function MLRun({ run, canApprove, onDecide, decideError, canStop, onStop, stopping }) {
   const report = run.report;
+  const active = ACTIVE.includes(run.status);
+  const trainingStarted = !!(run.agents?.training || run.agents?.evaluation || report?.training);
+  const [tab, setTab] = useState(trainingStarted ? "models" : "overview");
+  // When training finishes, show its results
+  useEffect(() => {
+    if (run.status === "completed" && trainingStarted) setTab("models");
+  }, [run.status, trainingStarted]);
   const tabs = [
     { id: "overview", label: "Overview" },
+    ...(trainingStarted ? [{ id: "models", label: "Models" }] : []),
+    { id: "log", label: "Live log" },
     { id: "agents", label: `Agents (${run.agent_runs?.length || 0})` },
     ...(run.stages?.cleaned ? [{ id: "clean", label: "Cleaning" }] : []),
     ...(run.stages?.encoded ? [{ id: "encode", label: "Encoding" }] : []),
@@ -266,8 +291,12 @@ function MLRun({ run, canApprove, onDecide, decideError }) {
       {run.interrupt && canApprove && (
         <ApprovalPanel key={run.approval_id} payload={run.interrupt} onDecide={onDecide} error={decideError} />
       )}
+      {active && <LivePanel run={run} canStop={canStop} onStop={onStop} stopping={stopping} />}
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
       {tab === "overview" && <Overview run={run} />}
+      {tab === "models" && (active ? <Empty>Results appear here when the run finishes.</Empty> : <TrainingResults run={run} />)}
+      {tab === "log" && !active && <LivePanel run={run} />}
+      {tab === "log" && active && <Empty>The live log is shown above while the run is working.</Empty>}
       {tab === "agents" && <AgentTimeline runs={run.agent_runs || []} />}
       {tab === "clean" && (
         <MLStage

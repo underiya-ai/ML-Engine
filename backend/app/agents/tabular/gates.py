@@ -14,7 +14,7 @@ from langgraph.types import interrupt
 from app.agents.base import step_run
 from app.agents.guards import split_target_actions
 from app.agents.schemas import EncodingPlan, ScalingPlan
-from app.agents.tabular import encoding, scaling
+from app.agents.tabular import encoding, scaling, training_gate
 from app.agents.tabular.context import column_profiles, load_profile, output
 
 
@@ -22,8 +22,10 @@ GATE_NODES = {
     "cleaning_plan": "approve_cleaning",
     "encoding_plan": "approve_encoding",
     "scaling_plan": "approve_scaling",
+    "training_plan": "approve_training",
 }
-PLAN_AGENT = {"cleaning_plan": "data_cleaning", "encoding_plan": "encoding", "scaling_plan": "scaling"}
+PLAN_AGENT = {"cleaning_plan": "data_cleaning", "encoding_plan": "encoding", "scaling_plan": "scaling",
+              "training_plan": "model_selection"}
 OUTLIER_ACTIONS = {"iqr_clip": "handle_outliers", "log1p": "transform_skewness"}
 ENCODING_METHODS = ["one_hot", "ordinal", "label", "frequency", "binary", "keep"]
 SCALING_METHODS = ["standard", "robust", "minmax", "maxabs", "keep"]
@@ -178,8 +180,18 @@ def validate_methods(kind: str, state, edits: dict | None) -> tuple[list[dict], 
 
 # --- shared --------------------------------------------------------------------------
 
+def proposed_plan(kind: str, state):
+    """What the agents proposed for this gate (to tell whether the human edited it)."""
+    if kind == "training_plan":
+        return training_gate.proposed(state)
+    return output(state, PLAN_AGENT[kind]).get("actions", [])
+
+
 def payload(kind: str, state) -> dict:
-    body = cleaning_payload(state) if kind == "cleaning_plan" else method_payload(kind, state)
+    if kind == "training_plan":
+        body = training_gate.payload(state)
+    else:
+        body = cleaning_payload(state) if kind == "cleaning_plan" else method_payload(kind, state)
     return {"type": "approval", "kind": kind, "plan_source": (state.agents.get(PLAN_AGENT[kind]) or {}).get("source"),
             "target_column": state.target_column, **body}
 
@@ -187,6 +199,8 @@ def payload(kind: str, state) -> dict:
 def validate_edit(kind: str, state, edits: dict | None) -> tuple[list[dict], list[dict]]:
     if kind == "cleaning_plan":
         return validate_cleaning(state, edits)
+    if kind == "training_plan":
+        return training_gate.validate(state, edits)
     return validate_methods(kind, state, edits)
 
 
@@ -217,8 +231,7 @@ def gate_node(kind: str):
             final, errors = validate_edit(kind, state, decision.get("plan"))
             if errors:  # the service validates first, so this only happens if the data changed in between
                 raise ValueError(f"Approval edit for {kind} is invalid: {errors}")
-            proposed = output(state, PLAN_AGENT[kind]).get("actions", [])
-            edited = final != proposed
+            edited = final != proposed_plan(kind, state)
             step.output = {"action": "approve", "edited": edited, "actions": final, "comment": comment}
         return {"approved": {kind: {"actions": final, "edited": edited, "comment": comment}}}
 

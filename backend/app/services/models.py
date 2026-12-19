@@ -1,0 +1,79 @@
+"""
+Leaderboard, trained model files and in-app notifications.
+
+Every number here comes from the model_candidates table, written by the training and
+evaluation nodes; nothing is computed or estimated for display.
+"""
+
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from app.core.errors import NotFound
+from app.ml.metrics import LOWER_IS_BETTER
+from app.ml.models import ALGORITHMS
+from app.models import ModelCandidate, Notification, Workflow
+from app.repositories.tenant import TenantContext
+from app.services.storage import get_storage
+
+
+def _sort_key(row: ModelCandidate):
+    if row.rank is not None:
+        return (0, row.rank, row.algorithm)
+    if row.cv_mean is not None:
+        lower = (row.metric or "") in LOWER_IS_BETTER
+        return (1, row.cv_mean if lower else -row.cv_mean, row.algorithm)
+    return (2, 0, row.algorithm)
+
+
+def leaderboard(db: Session, workflow: Workflow) -> list[dict]:
+    rows = db.scalars(select(ModelCandidate).where(ModelCandidate.workflow_id == workflow.id)).all()
+    out = []
+    for row in sorted(rows, key=_sort_key):
+        algo = ALGORITHMS.get(row.algorithm)
+        out.append({
+            "algorithm": row.algorithm, "label": algo.label if algo else row.algorithm,
+            "family": algo.family if algo else None, "status": row.status, "reason": row.reason,
+            "metric": row.metric, "lower_is_better": (row.metric or "") in LOWER_IS_BETTER,
+            "cv_mean": row.cv_mean, "cv_std": row.cv_std, "baseline_score": row.baseline_score,
+            "params": row.params or {}, "trials": row.trials, "fit_seconds": row.fit_seconds,
+            "rank": row.rank, "test_metrics": row.test_metrics or {}, "details": row.details or {},
+            "download_available": bool(row.artifact_key), "updated_at": row.updated_at,
+        })
+    return out
+
+
+def model_file(db: Session, workflow: Workflow, algorithm: str) -> Path:
+    row = db.scalar(select(ModelCandidate).where(ModelCandidate.workflow_id == workflow.id,
+                                                 ModelCandidate.algorithm == algorithm))
+    if row is None or not row.artifact_key:
+        raise NotFound("Model")
+    path = get_storage().path(row.artifact_key)
+    if not path.exists():
+        raise NotFound("Model")
+    return path
+
+
+def notifications(db: Session, ctx: TenantContext, unread_only: bool, limit: int) -> dict:
+    base = select(Notification).where(Notification.user_id == ctx.user.id,
+                                      Notification.organization_id == ctx.organization_id)
+    query = base.where(Notification.read_at.is_(None)) if unread_only else base
+    rows = db.scalars(query.order_by(Notification.created_at.desc()).limit(limit)).all()
+    unread = db.scalar(select(func.count()).select_from(base.where(Notification.read_at.is_(None)).subquery()))
+    return {"unread": unread, "items": [
+        {"id": n.id, "kind": n.kind, "message": n.message, "workflow_id": n.workflow_id,
+         "workspace_id": n.workspace_id, "created_at": n.created_at, "read_at": n.read_at} for n in rows]}
+
+
+def mark_read(db: Session, ctx: TenantContext, ids: list[uuid.UUID] | None) -> int:
+    stmt = update(Notification).where(Notification.user_id == ctx.user.id,
+                                      Notification.organization_id == ctx.organization_id,
+                                      Notification.read_at.is_(None))
+    if ids:
+        stmt = stmt.where(Notification.id.in_(ids))
+    count = db.execute(stmt.values(read_at=datetime.now(timezone.utc))).rowcount
+    db.commit()
+    return count

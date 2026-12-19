@@ -10,6 +10,7 @@ from app.services.tabular_io import read_table
 
 ONE_HOT_MAX_UNIQUE = 10      # default policy
 ONE_HOT_HARD_LIMIT = 50      # above this one-hot is rejected (too many new columns)
+KEEP_ROLES = ("datetime", "text")  # handled by feature engineering or left out of training
 
 
 def analyze(state) -> dict:
@@ -35,7 +36,7 @@ Choose ONE encoding for each non-numeric column:
 - label: integer codes, for tree models
 - frequency: many categories; replace each value with its frequency
 - binary: many categories, compact binary columns
-- keep: leave as is
+- keep: leave as is (ONLY for datetime or free-text columns)
 {DATA_RULE}
 
 {data_block(evidence["columns"])}
@@ -66,6 +67,9 @@ def validate(state, evidence: dict, plan: EncodingPlan):
             reason = "not a non-numeric feature of the cleaned data"
         elif action.method == "one_hot" and column["unique"] > ONE_HOT_HARD_LIMIT:
             reason = f"one_hot would create {column['unique']} columns"
+        elif action.method == "keep" and column.get("role") not in KEEP_ROLES:
+            # Models need numbers: a categorical column left as text would break training
+            reason = "a categorical column must be encoded to numbers ('keep' is only for datetime / text columns)"
         if reason or action.column in seen:
             if reason:
                 rejected.append({"item": raw, "reason": reason})

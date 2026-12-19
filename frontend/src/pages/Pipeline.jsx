@@ -44,13 +44,27 @@ const TS_STEPS = [
   { id: "recommend", label: "Forecast", agents: ["recommendation", "final_report"], note: "The best model and its forecast" },
 ];
 
+// Phase 7b: the Anomaly Detection Lead Agent's steps (only when the user picks "Find unusual rows")
+const AD_STEPS = [
+  { id: "analyse", label: "Read the rows", agents: ["modality_router", "anomaly_profiler", "anomaly_problem"], note: "Columns and an optional label" },
+  { id: "review", label: "Your review", agents: ["approve_anomaly_review"], note: "What the models look at" },
+  { id: "prep", label: "Preparation", agents: ["anomaly_preparation", "approve_anomaly_prep"], note: "Gaps, categories, scale" },
+  { id: "select", label: "Models", agents: ["anomaly_model_selection", "approve_anomaly_training"], note: "You pick which detectors to try" },
+  { id: "train", label: "Training", agents: ["anomaly_training", "anomaly_threshold"], note: "Score every row" },
+  { id: "cut", label: "Cut-off", agents: ["approve_anomaly_threshold"], note: "You choose how many to flag" },
+  { id: "recommend", label: "Unusual rows", agents: ["anomaly_evaluation", "recommendation", "final_report"], note: "Flagged rows and why" },
+];
+
 const MODALITIES = [
   { id: "", label: "Auto-detect" },
   { id: "tabular", label: "Table (predict a column)" },
   { id: "time_series", label: "Time series (forecast)" },
+  { id: "anomaly", label: "Find unusual rows (anomalies)" },
 ];
 
-const isTimeSeries = (run) => (run?.modality || run?.routing?.modality) === "time_series";
+const modalityOf = (run) => run?.modality || run?.routing?.modality;
+const isTimeSeries = (run) => modalityOf(run) === "time_series";
+const isAnomaly = (run) => modalityOf(run) === "anomaly";
 
 const ACTIVE = ["queued", "running"];
 
@@ -151,7 +165,7 @@ export default function Pipeline() {
   const data = run.data;
   const legacy = data?.type === "tabular_prep";
   const busy = start.isPending || decide.isPending || retry.isPending || cancel.isPending;
-  const steps = legacy ? LEGACY_STEPS : isTimeSeries(data) ? TS_STEPS : ML_STEPS;
+  const steps = legacy ? LEGACY_STEPS : isTimeSeries(data) ? TS_STEPS : isAnomaly(data) ? AD_STEPS : ML_STEPS;
   const index = data ? (legacy ? legacyStepIndex(data) : mlStepIndex(data, steps)) : -1;
   const current = busy ? (start.isPending ? 0 : index) : index;
   const working = busy || ACTIVE.includes(data?.status);
@@ -161,7 +175,7 @@ export default function Pipeline() {
     <>
       <PageHeader
         title="ML Pipeline"
-        subtitle={`Build a model from ${selected.name}. AI agents propose each step; you approve before anything happens. Data with dates becomes a forecast. The original file never changes.`}
+        subtitle={`Build a model from ${selected.name}. AI agents propose each step; you approve before anything happens. Data with dates becomes a forecast; choose "Find unusual rows" to spot anomalies. The original file never changes.`}
         actions={
           canRun && (
             <div className="flex flex-wrap items-end gap-2.5">
@@ -176,7 +190,7 @@ export default function Pipeline() {
                 </select>
               </label>
               <label className="field inline">
-                <span>{modality === "time_series" ? "Value to forecast (optional)" : "Target column (optional)"}</span>
+                <span>{modality === "time_series" ? "Value to forecast (optional)" : modality === "anomaly" ? "Known-anomaly label (optional)" : "Target column (optional)"}</span>
                 <select value={target} onChange={(e) => setTarget(e.target.value)} disabled={busy}>
                   <option value="">Auto-detect (agent proposes)</option>
                   {columns.map((c) => (
@@ -302,7 +316,7 @@ function MLRun({ run, canApprove, onDecide, decideError, canStop, onStop, stoppi
   const report = run.report;
   const active = ACTIVE.includes(run.status);
   const trainingStarted = !!(run.agents?.training || run.agents?.evaluation || report?.training ||
-    run.agent_runs?.some((r) => r.agent === "ts_training"));
+    run.agent_runs?.some((r) => r.agent === "ts_training" || r.agent === "anomaly_training"));
   const [tab, setTab] = useState(trainingStarted ? "models" : "overview");
   // When training finishes, show its results
   useEffect(() => {
@@ -397,8 +411,8 @@ function Overview({ run }) {
           />
           {routing.suggestions?.length > 0 && (
             <p className="muted text-sm">
-              Also looks like: <strong>{routing.suggestions.join(", ")}</strong>. To use another one, start a new run and
-              choose its data type.
+              Also looks like: <strong>{routing.suggestions.map((s) => SUGGESTION_LABEL[s] || s).join(", ")}</strong>. To use
+              another one, start a new run and choose its data type.
             </p>
           )}
         </Card>
@@ -759,7 +773,10 @@ function ExecutionCard({ state }) {
   );
 }
 
+const SUGGESTION_LABEL = { anomaly: "unusual rows to find (anomaly detection)", time_series: "a time series", tabular: "a table" };
+
 const ARTIFACT_LABELS = {
+  anomaly_scored: "Every row with its anomaly score",
   cleaned: "After cleaning",
   encoded: "After categorical encoding",
   scaled: "After scaling (model-ready)",

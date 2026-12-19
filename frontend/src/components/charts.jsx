@@ -303,3 +303,59 @@ export function ForecastChart({ history, holdoutStart, holdout = [], future = []
     </ResponsiveContainer>
   );
 }
+
+// Anomaly scores: normal rows in the series blue, rows past the cut-off in red, a labelled line at the cut-off
+const FLAGGED = "#e8333c";
+
+export function ScoreHistogram({ histogram, threshold, height = 220 }) {
+  const { counts, edges } = histogram;
+  const data = counts.map((count, i) => ({
+    count,
+    start: edges[i],
+    end: edges[i + 1],
+    mid: (edges[i] + edges[i + 1]) / 2,
+    flagged: threshold != null && edges[i] >= threshold,
+  }));
+  const cut = data.findIndex((d) => d.flagged);
+  return (
+    <>
+      <ResponsiveContainer width="100%" height={height}>
+        <BarChart data={data} margin={{ top: 16, right: 8, left: 0, bottom: 0 }} barCategoryGap={2}>
+          <CartesianGrid vertical={false} stroke={GRID} />
+          <XAxis dataKey="mid" {...axisProps} tickFormatter={(v) => fmt(v)} interval="preserveStartEnd" minTickGap={28} />
+          <YAxis {...axisProps} axisLine={false} width={48} scale="sqrt" />
+          <Tooltip
+            cursor={{ fill: "rgba(37,125,224,0.08)" }}
+            content={
+              <ChartTooltip
+                render={(d) => (
+                  <>
+                    <strong>
+                      Score {fmt(d.start)} – {fmt(d.end)}
+                    </strong>
+                    <span>
+                      {d.count.toLocaleString()} rows{d.flagged ? " · flagged" : ""}
+                    </span>
+                  </>
+                )}
+              />
+            }
+          />
+          <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+            {data.map((d, i) => (
+              <Cell key={i} fill={d.flagged ? FLAGGED : SERIES} />
+            ))}
+          </Bar>
+          {cut > 0 && (
+            <ReferenceLine x={data[cut].mid} stroke={INK_2} strokeDasharray="4 3" label={{ value: "cut-off", position: "top", fill: INK_2, fontSize: 11 }} />
+          )}
+        </BarChart>
+      </ResponsiveContainer>
+      <div className="chart-legend">
+        <span><i style={{ background: SERIES }} /> Normal rows</span>
+        <span><i style={{ background: FLAGGED }} /> Flagged as unusual</span>
+        <span className="muted">Higher score = more unusual · bar heights on a square-root scale so small bars stay visible</span>
+      </div>
+    </>
+  );
+}

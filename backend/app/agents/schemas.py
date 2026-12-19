@@ -246,3 +246,36 @@ class TsCleaningPlan(BaseModel):
     fill_method: Literal["linear", "ffill", "zero"]
     outliers: Literal["keep", "smooth"]
     reason: str = ""
+
+
+# --- Phase 7b: Anomaly Detection ------------------------------------------------
+
+class LabelCandidate(BaseModel):
+    column: str
+    positive_value: str
+    share: float
+    reason: str = ""
+
+
+class AnomalyProfile(BaseModel):
+    """Rules only: which columns can describe a row, which could be an evaluation label."""
+    features: list[str]
+    excluded: dict[str, str] = Field(default_factory=dict)
+    labels: list[LabelCandidate] = Field(default_factory=list)
+    rows: int = 0
+
+
+class AnomalyProblem(BaseModel):
+    features: list[str]
+    label_column: str | None = None
+    positive_value: str | None = None
+    expected_share: float = Field(default=0.02, ge=0.001, le=0.2)
+    reason: str = ""
+
+
+class AnomalyPrepPlan(BaseModel):
+    numeric_missing: Literal["median", "mean"] = "median"
+    categorical_encoding: Literal["auto", "onehot", "frequency"] = "auto"
+    scaling: Literal["robust", "standard"] = "robust"
+    log_columns: list[str] = Field(default_factory=list)
+    reason: str = ""

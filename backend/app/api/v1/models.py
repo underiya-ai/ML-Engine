@@ -152,6 +152,10 @@ def predict_file(model_id: uuid.UUID, caller: Predictor, db: DbSession, file: Up
     rows = result["predictions"]
     if rows and "cluster" in rows[0]:
         out["cluster"] = [r["cluster"] for r in rows]
+    elif rows and "anomaly_score" in rows[0]:
+        out["anomaly_score"] = [r["anomaly_score"] for r in rows]
+        out["is_anomaly"] = [r["is_anomaly"] for r in rows]
+        out["reasons"] = ["; ".join(r.get("reasons") or []) for r in rows]
     else:
         out["prediction"] = [r["prediction"] for r in rows]
         if rows and "probabilities" in rows[0]:

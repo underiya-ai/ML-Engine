@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { useCan } from "../hooks";
 import { api } from "../api";
 import { Badge, BulletList, Card, DataTable, Empty, Stat, fmt } from "./ui";
-import { ForecastChart, HBars } from "./charts";
+import { ForecastChart, HBars, ScoreHistogram } from "./charts";
 
 // Phase 5: the training approval (the user picks the models), the live training panel and the results.
 // Every number shown here comes from the server (model_candidates / workflow events); nothing is estimated in the UI.
@@ -340,12 +340,15 @@ export function LivePanel({ run, canStop, onStop, stopping }) {
 
 export function Leaderboard({ rows, live, runId }) {
   const forecasting = rows.some((r) => r.algorithm.startsWith("ts_"));
+  const anomaly = rows.some((r) => r.algorithm.startsWith("ad_"));
   const metric = rows.find((r) => r.metric)?.metric;
   const lower = rows.find((r) => r.metric)?.lower_is_better;
+  const basis = forecasting ? "backtest" : anomaly ? "measured" : "cross-validated";
+  const stabilityOnly = metric === "stability";
   return (
     <>
       <h3>
-        Leaderboard {metric && <span className="muted text-sm font-normal">· {forecasting ? "backtest" : "cross-validated"} {metric}{lower ? " (lower is better)" : ""}</span>}
+        Leaderboard {metric && <span className="muted text-sm font-normal">· {basis} {metric}{lower ? " (lower is better)" : ""}</span>}
       </h3>
       <div className="table-wrap">
         <table>
@@ -354,12 +357,12 @@ export function Leaderboard({ rows, live, runId }) {
               <th>#</th>
               <th>Model</th>
               <th>Status</th>
-              <th>{forecasting ? "Backtest" : "CV score"}</th>
+              <th>{forecasting ? "Backtest" : anomaly ? (stabilityOnly ? "Stability" : "Score") : "CV score"}</th>
               <th>± std</th>
               <th>Baseline</th>
               <th>Trials</th>
               <th>Time</th>
-              {!live && <th>Holdout</th>}
+              {!live && <th>{stabilityOnly ? "Agreement" : "Holdout"}</th>}
               {runId && <th>File</th>}
             </tr>
           </thead>
@@ -379,7 +382,7 @@ export function Leaderboard({ rows, live, runId }) {
                 <td className="text-ink-2">{score(r.baseline_score)}</td>
                 <td>{r.trials ?? "-"}</td>
                 <td>{seconds(r.fit_seconds)}</td>
-                {!live && <td>{score(r.test_metrics?.[r.metric])}</td>}
+                {!live && <td>{score(stabilityOnly ? r.test_metrics?.consensus : r.test_metrics?.[r.metric])}</td>}
                 {runId && (
                   <td>
                     {r.download_available ? (
@@ -414,7 +417,9 @@ export function TrainingResults({ run }) {
   const [picked, setPicked] = useState(null);
   const shown = rows.find((r) => r.algorithm === picked) || best;
   const forecast = evaluation.forecast;
-  const forecasting = evaluation.problem_type === "forecasting";
+  const problem = evaluation.problem_type || run.review?.problem_type; // known before evaluation finishes
+  const forecasting = problem === "forecasting";
+  const anomaly = problem === "anomaly_detection";
 
   if (report.training?.skipped) return <div className="info-box">ℹ Training skipped: {report.training.skipped}</div>;
   if (!rows.length) return <Empty>No model has been trained in this run yet.</Empty>;
@@ -479,12 +484,18 @@ export function TrainingResults({ run }) {
         </Card>
       )}
 
+      {anomaly && evaluation.anomaly && <AnomalyFindings result={evaluation.anomaly} labelled={evaluation.labelled} />}
+
       <Card
         title="Models"
         subtitle={
           forecasting
             ? "Scores come from backtesting on the past (each window trains only on earlier data); the holdout column is the last part of the series, never used for tuning."
-            : "CV scores come from the training split; the holdout column is the 20% test split, never used for tuning."
+            : anomaly
+              ? (evaluation.labelled ?? !!run.review?.label_column)
+                ? "Scores use your label on 3 folds of 70% of the rows (the models never see it); the holdout column is the other 30%, never used for tuning."
+                : "No label, so there is no accuracy. Stability: do the scores agree when a model learns from different samples? Agreement: does it rank rows like the other models?"
+              : "CV scores come from the training split; the holdout column is the 20% test split, never used for tuning."
         }
       >
         <Leaderboard rows={rows} runId={run.id} />
@@ -546,6 +557,54 @@ export function TrainingResults({ run }) {
           />
         </Card>
       )}
+    </>
+  );
+}
+
+function AnomalyFindings({ result, labelled }) {
+  const label = result.label_summary;
+  const columns = result.columns || [];
+  return (
+    <>
+      <Card
+        title={`Unusual rows: ${result.flagged.toLocaleString()} of ${result.rows.toLocaleString()} flagged`}
+        subtitle="Every row got a score; the rows past your cut-off are flagged. The new dataset version has both columns for every row."
+      >
+        <div className="stat-grid">
+          <Stat label="Rows scored" value={result.rows.toLocaleString()} />
+          <Stat label="Flagged" value={result.flagged.toLocaleString()} />
+          <Stat label="Cut-off" value={`top ${(result.share * 100).toFixed(1)}%`} />
+          {labelled && label && <Stat label={`Caught (of ${label.positives} labelled)`} value={label.caught} />}
+          {labelled && label?.precision != null && <Stat label="Flagged that are labelled" value={`${(label.precision * 100).toFixed(1)}%`} />}
+        </div>
+        <ScoreHistogram histogram={result.histogram} threshold={result.threshold} />
+      </Card>
+      <Card
+        title="Most unusual rows"
+        subtitle="Why: values far from what is typical in the training rows (rules, not AI guesses). Row numbers start at 1, as in the file."
+      >
+        <DataTable
+          columns={["Row", "Score", ...(result.label_column ? [result.label_column] : []), "Why it stands out", ...columns]}
+          rows={result.top_rows.map((r) => [
+            r.row,
+            r.anomaly_score.toFixed(4),
+            ...(result.label_column ? [String(r.label)] : []),
+            r.reasons.length ? (
+              <span key="why" className="block min-w-72 whitespace-normal">
+                {r.reasons.map((text) => (
+                  <span key={text} className="reason-chip">
+                    {text}
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span key="why" className="muted">an unusual combination of values</span>
+            ),
+            ...columns.map((c) => (r.values[c] == null ? "" : String(r.values[c]))),
+          ])}
+          maxHeight={420}
+        />
+      </Card>
     </>
   );
 }

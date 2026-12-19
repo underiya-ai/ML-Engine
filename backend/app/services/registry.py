@@ -36,6 +36,7 @@ from app.services.tabular_io import replace_with_retry
 
 DEPLOY_STAGES = ("production", "archived")
 FORECASTING = "forecasting"
+ANOMALY = "anomaly_detection"
 CARD_HISTORY = 120  # recent points kept in the model card, for the forecast chart
 
 
@@ -182,6 +183,7 @@ def register(db: Session, ctx: TenantContext, *, workflow_id: uuid.UUID, algorit
             "input_schema": inference.bundle_schema(bundle), "features": bundle["features"],
             "feature_plan": bundle.get("feature_plan") or [], "legacy_file": "input_schema" not in bundle,
             **({"forecast": _forecast_signature(bundle)} if bundle["problem_type"] == FORECASTING else {}),
+            **({"anomaly": _anomaly_signature(bundle)} if bundle["problem_type"] == ANOMALY else {}),
         }),
         library_versions=bundle.get("library_versions") or {},
         training_info=to_jsonable({
@@ -244,6 +246,24 @@ def _forecast_signature(bundle: dict) -> dict:
             "history": {k: v[-CARD_HISTORY:] for k, v in (bundle.get("history") or {}).items()}}
 
 
+def _anomaly_signature(bundle: dict) -> dict:
+    return {"threshold": bundle["threshold"], "share": bundle["share"], "numeric": bundle["numeric"],
+            "categorical": bundle["categorical"], "evaluation_label": bundle.get("evaluation_label")}
+
+
+def _anomaly_usage(model: RegisteredModel, v: ModelVersion) -> dict:
+    return {
+        "api": f"POST /api/v1/models/{model.id}/predict?version={v.version}  "
+               "with header X-API-Key and body {\"records\": [<example_record>]}  "
+               "-> anomaly_score (0-1), is_anomaly, reasons per row",
+        "python": ("import joblib, pandas as pd\n"
+                   f"bundle = joblib.load('{model.name}-v{v.version}.joblib')\n"
+                   "raw = bundle['detector'].raw_scores(pd.DataFrame(rows)[bundle['features']])\n"
+                   "is_anomaly = raw >= bundle['threshold']  # higher raw score = more unusual"),
+        "note": "Only load model files you trust: joblib files can run code when loaded.",
+    }
+
+
 def _forecast_usage(model: RegisteredModel, v: ModelVersion) -> dict:
     info = v.signature.get("forecast") or {}
     return {
@@ -264,6 +284,7 @@ def card(db: Session, ctx: TenantContext, model_id: uuid.UUID, number: int) -> d
     forecasting = v.signature.get("problem_type") == FORECASTING
     return {
         "forecast": v.signature.get("forecast"),
+        "anomaly": v.signature.get("anomaly"),
         "model": {"id": str(model.id), "name": model.name, "description": model.description},
         "version": version_dict(v),
         "problem_type": v.signature.get("problem_type"), "target": v.signature.get("target"),
@@ -273,7 +294,8 @@ def card(db: Session, ctx: TenantContext, model_id: uuid.UUID, number: int) -> d
         "training": v.training_info, "library_versions": v.library_versions, "sha256": v.sha256,
         "warnings": inference.version_warnings(v.library_versions),
         "example_record": example,
-        "usage": _forecast_usage(model, v) if forecasting else {
+        "usage": _forecast_usage(model, v) if forecasting else _anomaly_usage(model, v)
+        if v.signature.get("problem_type") == ANOMALY else {
             "api": f"POST /api/v1/models/{model.id}/predict?version={v.version}  "
                    "with header X-API-Key and body {\"records\": [<example_record>]}",
             "python": ("import joblib, pandas as pd\n"

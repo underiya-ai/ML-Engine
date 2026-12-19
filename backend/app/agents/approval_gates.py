@@ -10,14 +10,17 @@ from typing import Callable
 from langgraph.types import interrupt
 
 from app.agents.base import step_run
+from app.agents.anomaly import gates as anomaly
 from app.agents.tabular import gates as tabular
 from app.agents.timeseries import gates as timeseries
 
 
-GATE_NODES = {**tabular.GATE_NODES, **timeseries.GATE_NODES}
+GATE_NODES = {**tabular.GATE_NODES, **timeseries.GATE_NODES, **anomaly.GATE_NODES}
 
 
 def _module(kind: str):
+    if kind in anomaly.GATE_NODES:
+        return anomaly
     if kind in timeseries.GATE_NODES:
         return timeseries
     if kind in tabular.GATE_NODES:

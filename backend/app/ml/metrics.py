@@ -9,6 +9,7 @@ METRICS = {
     "regression": ("rmse", "mae", "r2"),
     "clustering": ("silhouette",),
     "forecasting": ("mase", "mae", "rmse", "smape"),
+    "anomaly_detection": ("pr_auc", "roc_auc", "precision_at_k", "stability"),
 }
 LOWER_IS_BETTER = {"rmse", "mae", "davies_bouldin", "mase", "smape"}
 SILHOUETTE_SAMPLE = 10_000

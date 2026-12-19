@@ -138,7 +138,7 @@ function ModelDetail({ modelId }) {
                 <th>Version</th>
                 <th>Model</th>
                 <th>Stage</th>
-                <th>{m.problem_type === "forecasting" ? "Backtest" : "CV score"}</th>
+                <th>{m.problem_type === "forecasting" ? "Backtest" : m.problem_type === "anomaly_detection" ? "Score" : "CV score"}</th>
                 <th>Holdout</th>
                 <th>Requests</th>
                 <th>Actions</th>
@@ -351,11 +351,33 @@ function TryIt({ modelId, version, card }) {
         {predict.error && <ErrorBox error={predict.error} />}
         {row && (
           <div className="flex flex-col gap-3">
-            <Stat
-              label={card.problem_type === "clustering" ? "Cluster" : `Predicted ${card.target}`}
-              value={String(row.cluster ?? row.prediction)}
-              note={`${predict.data.model} v${predict.data.version} · ${predict.data.latency_ms} ms`}
-            />
+            {row.anomaly_score !== undefined ? (
+              <>
+                <Stat
+                  label="Anomaly score (0 = typical, 1 = most unusual)"
+                  value={row.anomaly_score.toFixed(4)}
+                  note={`${predict.data.model} v${predict.data.version} · ${predict.data.latency_ms} ms`}
+                />
+                <div>
+                  <Badge tone={row.is_anomaly ? "amber" : "aqua"}>{row.is_anomaly ? "▲ Flagged as unusual" : "✔ Looks normal"}</Badge>
+                </div>
+                {row.reasons?.length > 0 && (
+                  <div>
+                    {row.reasons.map((text) => (
+                      <span key={text} className="reason-chip">
+                        {text}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <Stat
+                label={card.problem_type === "clustering" ? "Cluster" : `Predicted ${card.target}`}
+                value={String(row.cluster ?? row.prediction)}
+                note={`${predict.data.model} v${predict.data.version} · ${predict.data.latency_ms} ms`}
+              />
+            )}
             {row.probabilities && (
               <table>
                 <thead>
@@ -412,12 +434,18 @@ function ModelCard({ card }) {
     <div className="flex flex-col gap-4">
       <div className="grid gap-3 sm:grid-cols-3">
         <Stat label="Problem" value={card.problem_type} note={card.target ? `target: ${card.target}` : undefined} />
-        <Stat label={`${card.problem_type === "forecasting" ? "Backtest" : "CV"} ${card.version.metric}`} value={score(card.version.cv_mean)} note={`± ${score(card.version.cv_std)}`} />
+        <Stat label={`${card.problem_type === "forecasting" ? "Backtest" : card.problem_type === "anomaly_detection" ? "Measured" : "CV"} ${card.version.metric}`} value={score(card.version.cv_mean)} note={`± ${score(card.version.cv_std)}`} />
         <Stat label="Trials" value={card.training?.trials ?? "-"} note={`rank ${card.training?.rank ?? "-"} in its run`} />
       </div>
       {metrics.length > 0 && (
         <>
-          <h3>{card.problem_type === "forecasting" ? "Holdout metrics (the last points of the series, never used for tuning)" : "Holdout metrics (20% never used for tuning)"}</h3>
+          <h3>
+            {card.problem_type === "forecasting"
+              ? "Holdout metrics (the last points of the series, never used for tuning)"
+              : card.problem_type === "anomaly_detection"
+                ? "Results (with a label: the 30% of rows never used for tuning)"
+                : "Holdout metrics (20% never used for tuning)"}
+          </h3>
           <div className="grid gap-2 sm:grid-cols-4">
             {metrics.map(([k, v]) => (
               <Stat key={k} label={k} value={score(v)} />

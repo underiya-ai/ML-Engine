@@ -6,7 +6,7 @@ import { Badge, Card } from "./ui";
 
 const SOURCE_TONE = { llm: "blue", fallback: "amber", rules: "neutral", user: "aqua" };
 
-function Source({ payload }) {
+export function Source({ payload }) {
   return (
     <p className="muted m-0 mb-2 text-sm">
       Proposed by <Badge tone={SOURCE_TONE[payload.plan_source] || "neutral"}>{payload.plan_source || "rules"}</Badge>
@@ -16,7 +16,7 @@ function Source({ payload }) {
 }
 
 // Only the fields the person changed are sent; the server keeps the rest as proposed
-function changes(plan, proposed) {
+export function changes(plan, proposed) {
   const out = {};
   Object.entries(plan).forEach(([k, v]) => {
     if (v !== proposed[k]) out[k] = v;

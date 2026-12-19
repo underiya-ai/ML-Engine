@@ -50,6 +50,7 @@ ARTIFACTS = {
     "encoded": "encoded_file_path",
     "scaled": "scaled_file_path",
     "ts_cleaned": "ts_cleaned_file_path",
+    "anomaly_scored": "anomaly_scored_file_path",
 }
 LEGACY = "tabular_prep"
 APPROVAL_TTL = timedelta(days=7)

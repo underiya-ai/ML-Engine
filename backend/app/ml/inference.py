@@ -22,7 +22,8 @@ from app.core.json_utils import to_jsonable
 from app.ml import features as feature_ops
 
 
-TRACKED_LIBRARIES = ("scikit-learn", "numpy", "pandas", "xgboost", "lightgbm", "catboost", "joblib")
+TRACKED_LIBRARIES = ("scikit-learn", "numpy", "pandas", "xgboost", "lightgbm", "catboost", "joblib", "pyod",
+                     "statsmodels", "prophet")
 MAX_CATEGORIES_SHOWN = 20
 MAX_BAD_VALUES_SHOWN = 5
 
@@ -171,6 +172,11 @@ def prepare_frame(bundle: dict, frame: pd.DataFrame) -> tuple[pd.DataFrame, list
 def predict(bundle: dict, frame: pd.DataFrame) -> dict:
     X, ignored = prepare_frame(bundle, frame)
     pipe, problem = bundle["pipeline"], bundle["problem_type"]
+    if problem == "anomaly_detection":
+        from app.ml.anomaly.bundle import score_frame  # imports this module: keep the import local
+
+        return {"predictions": score_frame(bundle, X), "ignored_columns": ignored,
+                "threshold_share": bundle.get("share")}
     if problem == "clustering":
         if not hasattr(pipe, "predict"):
             raise BadRequest(f"{bundle['label']} cannot assign new rows to clusters; use K-Means for that",

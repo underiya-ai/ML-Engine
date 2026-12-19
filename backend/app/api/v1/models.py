@@ -39,6 +39,10 @@ class PredictRequest(BaseModel):
     records: list[dict[str, Any]] = Field(min_length=1)
 
 
+class ForecastRequest(BaseModel):
+    horizon: int = Field(ge=1, le=365)
+
+
 def predict_caller(
     db: DbSession,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
@@ -119,6 +123,14 @@ def predict(model_id: uuid.UUID, body: PredictRequest, caller: Predictor, db: Db
     return {**meta, **result}
 
 
+@router.post("/{model_id}/forecast")
+def forecast(model_id: uuid.UUID, body: ForecastRequest, caller: Predictor, db: DbSession,
+             version: Annotated[int | None, Query(ge=1)] = None):
+    """Forecasting models: the next `horizon` steps after the training data, with 80% / 95% intervals."""
+    meta, result = registry.forecast(db, caller, model_id, version, body.horizon)
+    return {**meta, **result}
+
+
 @router.post("/{model_id}/predict-file")
 def predict_file(model_id: uuid.UUID, caller: Predictor, db: DbSession, file: UploadFile = File(...),
                  version: Annotated[int | None, Query(ge=1)] = None):
@@ -140,6 +152,10 @@ def predict_file(model_id: uuid.UUID, caller: Predictor, db: DbSession, file: Up
     rows = result["predictions"]
     if rows and "cluster" in rows[0]:
         out["cluster"] = [r["cluster"] for r in rows]
+    elif rows and "anomaly_score" in rows[0]:
+        out["anomaly_score"] = [r["anomaly_score"] for r in rows]
+        out["is_anomaly"] = [r["is_anomaly"] for r in rows]
+        out["reasons"] = ["; ".join(r.get("reasons") or []) for r in rows]
     else:
         out["prediction"] = [r["prediction"] for r in rows]
         if rows and "probabilities" in rows[0]:

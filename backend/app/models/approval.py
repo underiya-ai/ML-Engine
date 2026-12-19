@@ -8,7 +8,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, IdMixin
 
 
-APPROVAL_KINDS = ("review", "cleaning_plan", "encoding_plan", "scaling_plan", "training_plan")
+APPROVAL_KINDS = ("review", "cleaning_plan", "encoding_plan", "scaling_plan", "training_plan",
+                  "ts_review", "ts_cleaning_plan", "ts_training_plan",
+                  "anomaly_review", "anomaly_prep_plan", "anomaly_training_plan", "anomaly_threshold")
 APPROVAL_STATUSES = ("pending", "approved", "rejected", "cancelled", "expired")
 
 

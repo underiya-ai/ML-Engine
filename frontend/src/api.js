@@ -140,8 +140,11 @@ export const api = {
 
   // workflows
   // target_column: optional; omit it to let the problem identification agent propose one
-  startWorkflow: (dataset_id, version, target_column) =>
-    request("/workflows", json("POST", { dataset_id, version, ...(target_column ? { target_column } : {}) })),
+  startWorkflow: (dataset_id, version, target_column, modality) =>
+    request(
+      "/workflows",
+      json("POST", { dataset_id, version, ...(target_column ? { target_column } : {}), ...(modality ? { modality } : {}) })
+    ),
   // review: { columns, target } (target undefined = keep the proposal, null = no target)
   resumeWorkflow: (id, { columns, target }) =>
     request(
@@ -174,6 +177,7 @@ export const api = {
   modelCard: (id, version) => request(`/models/${id}/versions/${version}/card`),
   modelUsage: (id) => request(`/models/${id}/usage`),
   downloadModelVersion: (id, version, filename) => downloadFile(`/models/${id}/versions/${version}/download`, filename),
+  forecast: (id, version, horizon) => request(`/models/${id}/forecast${query({ version })}`, json("POST", { horizon })),
   predict: (id, version, records) => request(`/models/${id}/predict${query({ version })}`, json("POST", { records })),
   predictFile: async (id, version, file, filename) => {
     const form = new FormData();

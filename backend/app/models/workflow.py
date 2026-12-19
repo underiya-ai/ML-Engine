@@ -12,7 +12,7 @@ WORKFLOW_STATUSES = ("queued", "running", "awaiting_approval", "completed", "fai
 # tabular_prep = Phase 1-2 linear graph (legacy, kept so old runs can be viewed and resumed)
 # ml_workflow  = Phase 3 orchestrator graph
 WORKFLOW_TYPES = ("tabular_prep", "ml_workflow")
-MODALITIES = ("tabular", "time_series", "text", "image", "graph")
+MODALITIES = ("tabular", "time_series", "anomaly", "text", "image", "graph")
 
 
 class Workflow(IdMixin, TimestampMixin, Base):

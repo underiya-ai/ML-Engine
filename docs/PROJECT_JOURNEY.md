@@ -262,3 +262,54 @@ Design: [phases/PHASE_6_DESIGN.md](phases/PHASE_6_DESIGN.md)
 - **Training-serving skew:** client raw columns bhejta hai, engineered features (jaise date parts) server pe wahi code dobara banata hai.
 - **JS object mein duplicate key chupchap overwrite karti hai.** `api.models` do baar likha gaya tha, leaderboard khaali dikh raha tha. Screenshot se pakda; isliye UI ko asli browser mein dekhna zaroori hai, sirf build pass hona kaafi nahi.
 - **UI har kisi ke liye:** technical shabd ("Router → Profiler") hata ke seedhi bhasha ("Agents read the data and find the target"), sidebar ko 3 steps mein baanta.
+
+## Phase 7a: Time-Series Lead Agent (19 Dec 2026)
+
+Design: [phases/PHASE_7A_TIMESERIES_DESIGN.md](phases/PHASE_7A_TIMESERIES_DESIGN.md). Phase 7 ka pehla specialist; baaki (Anomaly, NLP, Graph, Vision) ek-ek karke.
+
+### Kya bana
+| Kaam | Tool | Kahan |
+|---|---|---|
+| Router: regular timeline + numeric column = time series (user override se tabular) | pandas | `app/agents/orchestrator/router.py` |
+| Series loading, frequency (daily se yearly, month-end, anchored quarters), regular grid, gap filling, outlier smoothing | pandas `resample` | `app/ml/timeseries/series.py` |
+| Analysis: trend, seasonality (STL strength), stationarity (ADF + KPSS), outliers (MAD) | statsmodels | `app/ml/timeseries/analysis.py` |
+| 8 forecasters, ek interface (`fit` / `predict`); lag models recursive | statsmodels, Prophet, scikit-learn, LightGBM, XGBoost | `app/ml/timeseries/models.py` |
+| Rolling-origin backtest under a budget + Optuna; MASE / MAE / RMSE / sMAPE; intervals from backtest errors | Optuna, numpy | `app/ml/timeseries/backtest.py` |
+| Agents + 3 approval gates + subgraph; shared gate dispatch for services | LangGraph | `app/agents/timeseries/`, `app/agents/approval_gates.py` |
+| Registry: forecasting bundle, `POST /models/{id}/forecast` | joblib | `app/ml/timeseries/bundle.py`, `app/services/registry.py` |
+| UI: time-series steps, 3 approval forms, Series tab, forecast chart, Models "Forecast" | React, Recharts | `components/tsApprovals.jsx`, `components/charts.jsx`, `pages/Pipeline.jsx`, `pages/Models.jsx` |
+| Tests | pytest | `tests/test_timeseries.py` (122 total) |
+
+### Seekh
+- **Time series mein random split = future se leakage.** Isliye rolling-origin backtest: har window sirf apne se pehle ke data pe train hoti hai; last `horizon` points holdout.
+- **Asli data ne 2 bug pakde jo synthetic tests ne nahi.** (1) 2 saal ke daily data pe STL ne 365-din ke season ko "strength 1.0" diya (sirf 2 cycles = overfit), aur sab models "too short" ho gaye. Fix: sabse chhota strong season, kam se kam 3 cycles. (2) `Promo` (0/1) aur `Sales` ko "series id" maan liya. Fix: (timestamp, id) jodi unique ho aur ids ki ginti per-timestamp rows ke paas ho.
+- **Lambda pickle nahi hota.** Lag model ne estimator banane ka function (lambda) apne andar rakha tha, joblib save fail hota. Ab sirf naam (`"lightgbm"`) aur params rakhta hai.
+- **Prophet pickle-safe nahi** (Stan backend). Uska apna JSON format `__getstate__` / `__setstate__` mein.
+- **Backtest mein jeetne wala holdout mein haar sakta hai** (Prophet: backtest 0.80, holdout 1.29). Isliye dono number dikhate hain; recommendation backtest pe, holdout ek imaandaar check.
+- **Interval = asli errors.** Har step ke 80%/95% range backtest ke absolute errors ke quantile se; model ke apne assumptions pe nahi.
+
+## Phase 7b: Anomaly Detection Lead Agent (19 Dec 2026)
+
+Design: [phases/PHASE_7B_ANOMALY_DESIGN.md](phases/PHASE_7B_ANOMALY_DESIGN.md). User ke faisle: agent user chunta hai ("Find unusual rows"), label sirf jaanch ke liye, scikit-learn + PyOD, threshold agent suggest kare aur user approve kare.
+
+### Kya bana
+| Kaam | Tool | Kahan |
+|---|---|---|
+| Router: anomaly kabhi apne aap nahi, sirf suggestion (rare 0/1 column, naam jaise fraud) | pandas | `app/agents/orchestrator/router.py` |
+| Preparation model ke andar: impute, one-hot / frequency encoding, log1p, robust / standard scaling | scikit-learn `ColumnTransformer` | `app/ml/anomaly/prep.py` |
+| 7 detectors ek interface mein (score: zyada = zyada unusual) | scikit-learn, PyOD | `app/ml/anomaly/models.py` |
+| Percentile, label metrics (PR-AUC, ROC-AUC, precision@k), stability, consensus, threshold suggestion, histogram | numpy, scipy, scikit-learn | `app/ml/anomaly/scores.py` |
+| Training under a budget: label ho to stratified folds + Optuna + 30% holdout; na ho to stability | Optuna | `app/ml/anomaly/train.py` |
+| "Ye row ajeeb kyun hai" (robust z, rare category, rare missing) | pandas | `app/ml/anomaly/explain.py` |
+| Agents + 4 approval gates + subgraph | LangGraph | `app/agents/anomaly/` |
+| Naya version `anomaly_scored`, registry, `/predict` aur CSV pe score + flag + reasons | joblib | `app/ml/anomaly/bundle.py`, `app/ml/inference.py`, `app/services/registry.py` |
+| UI: "Find unusual rows", 7 steps, 4 approval forms (cut-off slider over histogram), findings card, Models "Try it" | React, Recharts | `components/adApprovals.jsx`, `components/charts.jsx`, `components/training.jsx`, `pages/Pipeline.jsx`, `pages/Models.jsx` |
+| Tests | pytest | `tests/test_anomaly.py` (138 total) |
+
+### Seekh
+- **Bina label ke accuracy nahi hoti.** Isliye "stability" (alag samples pe train karke scores kitne same) aur "consensus" (baaki models se kitna milta hai) dikhate hain, accuracy ka dikhawa nahi.
+- **Label sirf jaanch ke liye.** Pehle label alag karte hain (70/30 stratified), models kabhi nahi dekhte; review validator label ko feature banne hi nahi deta.
+- **Har library ka score ulta-seedha.** scikit-learn mein chhota = unusual, PyOD mein bada; `Detector` class ek convention (bada = unusual) mein badal deti hai.
+- **LOF masking:** asli data pe fraud rows ek jhund bana leti thi, LOF ko woh normal lagi (holdout 0.28). Holdout ne pakda; isi liye holdout hai.
+- **Threshold training ke baad hi tay ho sakta hai**, asli score distribution pe; isliye alag gate.
+- **Screenshots ne 2 bug pakde:** table mein checkbox / chips "[object Object]" ban rahe the, aur doosra run pichhle run ke `anomaly_score` / `is_anomaly` columns pe seekh sakta tha.

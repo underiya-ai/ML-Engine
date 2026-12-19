@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Badge, Card } from "./ui";
 import { TrainingEditor } from "./training";
+import { TsCleaningEditor, TsReviewEditor, TsTrainingEditor } from "./tsApprovals";
+import { AnomalyPrepEditor, AnomalyReviewEditor, AnomalyThresholdEditor, AnomalyTrainingEditor } from "./adApprovals";
 
 // Phase 4: one editor per approval kind, shared by the Pipeline page and the Approval Center.
 // The server validates every edit with the same rules as an agent's plan; its reasons are shown here.
@@ -11,6 +13,13 @@ export const KIND_LABEL = {
   encoding_plan: "Encoding plan",
   scaling_plan: "Scaling plan",
   training_plan: "Training: models & budget",
+  ts_review: "Forecast: value & horizon",
+  ts_cleaning_plan: "Time-series cleaning",
+  ts_training_plan: "Forecast models & budget",
+  anomaly_review: "Anomalies: columns & label",
+  anomaly_prep_plan: "Anomalies: preparation",
+  anomaly_training_plan: "Anomaly models & budget",
+  anomaly_threshold: "Anomalies: cut-off",
 };
 
 export const STATUS_TONE = {
@@ -86,6 +95,13 @@ export function ApprovalPanel({ payload, onDecide, busy, error }) {
     </>
   );
 
+  if (kind === "ts_review") return <TsReviewEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "anomaly_review") return <AnomalyReviewEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "anomaly_prep_plan") return <AnomalyPrepEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "anomaly_training_plan") return <AnomalyTrainingEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "anomaly_threshold") return <AnomalyThresholdEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "ts_cleaning_plan") return <TsCleaningEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "ts_training_plan") return <TsTrainingEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "training_plan") return <TrainingEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "cleaning_plan") return <CleaningEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "encoding_plan" || kind === "scaling_plan")

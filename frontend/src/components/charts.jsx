@@ -1,11 +1,15 @@
 import { useState } from "react";
 import {
+  Area,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
+  Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -18,6 +22,7 @@ const SERIES = "#2d6be4";
 const GRID = "#e7e7e7";
 const AXIS = "#c2c2c2";
 const INK_2 = "#666666";
+const CONTEXT = "#5b6474"; // actual history: context gray, the forecast is the one colored series
 
 const axisProps = {
   stroke: AXIS,
@@ -237,5 +242,120 @@ export function CorrelationHeatmap({ columns, matrix }) {
         <span>+1</span>
       </div>
     </div>
+  );
+}
+
+// Forecast: actual history (gray context), the model's forecast for the holdout period (dashed,
+// compare with the actual line) and the future forecast with 80% / 95% bands from backtest errors.
+const shortDate = (iso) => (iso || "").replace("T00:00:00", "").replace("T", " ").slice(0, 16);
+
+export function ForecastChart({ history, holdoutStart, holdout = [], future = [], height = 320 }) {
+  const rows = new Map();
+  const row = (t) => rows.get(t) || rows.set(t, { t }).get(t);
+  history.timestamps.forEach((t, i) => (row(t).actual = history.values[i]));
+  const holdoutTimes = history.timestamps.filter((t) => t >= holdoutStart);
+  holdoutTimes.forEach((t, i) => holdout[i] != null && (row(t).holdout = holdout[i]));
+  future.forEach((f) => {
+    const r = row(f.timestamp);
+    r.forecast = f.forecast;
+    r.band80 = [f.lower_80, f.upper_80];
+    r.band95 = [f.lower_95, f.upper_95];
+  });
+  // join the future line to the last actual point so the forecast visibly continues the series
+  const last = history.timestamps[history.timestamps.length - 1];
+  if (future.length && last) row(last).forecast = row(last).actual;
+  const data = [...rows.values()].sort((a, b) => (a.t < b.t ? -1 : 1));
+
+  const tooltip = ({ active, payload }) => {
+    if (!active || !payload?.length) return null;
+    const d = payload[0].payload;
+    const line = (label, v) => v != null && <div>{label}: <strong>{fmt(v)}</strong></div>;
+    return (
+      <div className="chart-tooltip">
+        <strong>{shortDate(d.t)}</strong>
+        {line("Actual", d.actual)}
+        {line("Holdout forecast", d.holdout)}
+        {d.band80 && line("Forecast", d.forecast)}
+        {d.band80 && <div className="muted">80%: {fmt(d.band80[0])} to {fmt(d.band80[1])}</div>}
+        {d.band95 && <div className="muted">95%: {fmt(d.band95[0])} to {fmt(d.band95[1])}</div>}
+      </div>
+    );
+  };
+
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <ComposedChart data={data} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+        <CartesianGrid vertical={false} stroke={GRID} />
+        <XAxis dataKey="t" {...axisProps} tickFormatter={shortDate} minTickGap={40} />
+        <YAxis {...axisProps} axisLine={false} width={56} tickFormatter={fmt} domain={["auto", "auto"]} />
+        <Tooltip content={tooltip} cursor={{ stroke: AXIS, strokeDasharray: "3 3" }} />
+        <Legend iconType="plainline" wrapperStyle={{ fontSize: 12, color: INK_2 }} />
+        <Area dataKey="band95" name="95% interval" stroke="none" fill={SERIES} fillOpacity={0.1} isAnimationActive={false} />
+        <Area dataKey="band80" name="80% interval" stroke="none" fill={SERIES} fillOpacity={0.2} isAnimationActive={false} />
+        <Line dataKey="actual" name="Actual" stroke={CONTEXT} strokeWidth={2} dot={false} isAnimationActive={false} />
+        {holdout.length > 0 && (
+          <Line dataKey="holdout" name="Holdout forecast" stroke={SERIES} strokeWidth={2} strokeDasharray="5 4" dot={false} isAnimationActive={false} />
+        )}
+        <Line dataKey="forecast" name="Forecast" stroke={SERIES} strokeWidth={2} dot={false} isAnimationActive={false} />
+        {holdoutStart && holdoutTimes.length > 0 && <ReferenceLine x={holdoutTimes[0]} stroke={AXIS} strokeDasharray="3 3" label={{ value: "holdout", position: "insideTopLeft", fill: INK_2, fontSize: 11 }} />}
+        {future.length > 0 && <ReferenceLine x={last} stroke={AXIS} label={{ value: "forecast", position: "insideTopRight", fill: INK_2, fontSize: 11 }} />}
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+}
+
+// Anomaly scores: normal rows in the series blue, rows past the cut-off in red, a labelled line at the cut-off
+const FLAGGED = "#e8333c";
+
+export function ScoreHistogram({ histogram, threshold, height = 220 }) {
+  const { counts, edges } = histogram;
+  const data = counts.map((count, i) => ({
+    count,
+    start: edges[i],
+    end: edges[i + 1],
+    mid: (edges[i] + edges[i + 1]) / 2,
+    flagged: threshold != null && edges[i] >= threshold,
+  }));
+  const cut = data.findIndex((d) => d.flagged);
+  return (
+    <>
+      <ResponsiveContainer width="100%" height={height}>
+        <BarChart data={data} margin={{ top: 16, right: 8, left: 0, bottom: 0 }} barCategoryGap={2}>
+          <CartesianGrid vertical={false} stroke={GRID} />
+          <XAxis dataKey="mid" {...axisProps} tickFormatter={(v) => fmt(v)} interval="preserveStartEnd" minTickGap={28} />
+          <YAxis {...axisProps} axisLine={false} width={48} scale="sqrt" />
+          <Tooltip
+            cursor={{ fill: "rgba(37,125,224,0.08)" }}
+            content={
+              <ChartTooltip
+                render={(d) => (
+                  <>
+                    <strong>
+                      Score {fmt(d.start)} – {fmt(d.end)}
+                    </strong>
+                    <span>
+                      {d.count.toLocaleString()} rows{d.flagged ? " · flagged" : ""}
+                    </span>
+                  </>
+                )}
+              />
+            }
+          />
+          <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+            {data.map((d, i) => (
+              <Cell key={i} fill={d.flagged ? FLAGGED : SERIES} />
+            ))}
+          </Bar>
+          {cut > 0 && (
+            <ReferenceLine x={data[cut].mid} stroke={INK_2} strokeDasharray="4 3" label={{ value: "cut-off", position: "top", fill: INK_2, fontSize: 11 }} />
+          )}
+        </BarChart>
+      </ResponsiveContainer>
+      <div className="chart-legend">
+        <span><i style={{ background: SERIES }} /> Normal rows</span>
+        <span><i style={{ background: FLAGGED }} /> Flagged as unusual</span>
+        <span className="muted">Higher score = more unusual · bar heights on a square-root scale so small bars stay visible</span>
+      </div>
+    </>
   );
 }

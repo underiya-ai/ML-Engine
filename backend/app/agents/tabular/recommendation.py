@@ -15,6 +15,7 @@ from app.agents.schemas import Recommendation
 
 NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 SMALL_INTEGERS = 100  # counts like "5 folds", "3 models" are fine
+BASIS = {"forecasting": "backtest", "anomaly_detection": "measured"}  # how each problem's score was obtained
 
 
 def analyze(state) -> dict:
@@ -35,7 +36,7 @@ def prompt(state, evidence: dict) -> str | None:
     if len(evidence["near_best"]) < 1:
         return None
     return f"""You are the Model Recommendation agent of an ML platform.
-Recommend ONE model from near_best (models whose cross-validated {evidence['metric']} is statistically
+Recommend ONE model from near_best (models whose {BASIS.get(evidence.get('problem_type'), 'cross-validated')} {evidence['metric']} is statistically
 tied with the best). Prefer the best score; prefer a simpler or faster model only if it is in near_best.
 Explain briefly for a business user. Only use numbers that appear in the data below; never invent one.
 {DATA_RULE}
@@ -56,14 +57,15 @@ def fallback(state, evidence: dict) -> Recommendation:
     best = _row(evidence, evidence["best"])
     metric = evidence["metric"]
     held = best["holdout"].get(metric)
-    summary = (f"{best['label']} has the best cross-validated {metric}: {best['cv_mean']:.4f} "
+    basis = BASIS.get(evidence.get("problem_type"), "cross-validated")
+    summary = (f"{best['label']} has the best {basis} {metric}: {best['cv_mean']:.4f} "
                f"(± {best['cv_std'] or 0:.4f})." + (f" On the holdout set it scored {held:.4f}." if held is not None
                                                      else ""))
     others = [r["label"] for r in evidence["leaderboard"] if r["algorithm"] in evidence["near_best"]
               and r["algorithm"] != best["algorithm"]]
     tradeoffs = [f"Statistically tied with: {', '.join(others)}"] if others else []
     return Recommendation(algorithm=best["algorithm"], summary=summary,
-                          reasons=["highest cross-validated score"], tradeoffs=tradeoffs)
+                          reasons=[f"highest {basis} score"], tradeoffs=tradeoffs)
 
 
 def _known_numbers(evidence) -> list[float]:

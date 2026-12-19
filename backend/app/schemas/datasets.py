@@ -86,8 +86,8 @@ class StartWorkflowRequest(BaseModel):
     version: int | None = Field(default=None, ge=1)  # None -> latest version
     # Optional: the column to predict. Without it the problem identification agent proposes one.
     target_column: str | None = Field(default=None, max_length=255)
-    # Optional override of the detected data type (only "tabular" can run in Phase 3)
-    modality: Literal["tabular", "time_series", "text", "image", "graph"] | None = None
+    # Optional override of the detected data type; "anomaly" (find unusual rows) is only chosen this way
+    modality: Literal["tabular", "time_series", "anomaly", "text", "image", "graph"] | None = None
 
 
 class ResumeWorkflowRequest(BaseModel):

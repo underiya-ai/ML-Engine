@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.agents.tabular import gates
+from app.agents import approval_gates as gates
 from app.core.errors import BadRequest, Conflict, NotFound
 from app.models import ApprovalRequest, Dataset, Workflow
 from app.repositories.tenant import TenantContext

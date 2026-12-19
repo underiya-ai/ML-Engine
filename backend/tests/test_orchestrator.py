@@ -150,8 +150,8 @@ def test_time_series_is_detected_and_reported(client, register):
     alice = register()
     _, started = _start(alice, client, csv)
     run = started.json()
-    assert run["modality"] == "tabular"
-    assert "time_series" in run["routing"]["suggestions"]
+    assert run["modality"] == "time_series" and run["current_step"] == "approve_ts_review"
+    assert "tabular" in run["routing"]["suggestions"]
     assert any("daily" in e for e in run["routing"]["evidence"]["time_series"])
 
 

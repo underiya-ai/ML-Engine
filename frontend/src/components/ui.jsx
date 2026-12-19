@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { isValidElement, useState } from "react";
 
 export function PageHeader({ title, subtitle, actions }) {
   return (
@@ -93,7 +93,7 @@ export function DataTable({ columns, rows, maxHeight = 420 }) {
             <tr key={i}>
               {row.map((cell, j) => (
                 <td key={j} className={cell === null ? "null-cell" : ""}>
-                  {cell === null || cell === undefined ? "—" : cellText(cell)}
+                  {cell === null || cell === undefined ? "—" : isValidElement(cell) ? cell : cellText(cell)}
                 </td>
               ))}
             </tr>

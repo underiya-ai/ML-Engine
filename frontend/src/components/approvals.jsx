@@ -3,6 +3,7 @@ import { Badge, Card } from "./ui";
 import { TrainingEditor } from "./training";
 import { TsCleaningEditor, TsReviewEditor, TsTrainingEditor } from "./tsApprovals";
 import { AnomalyPrepEditor, AnomalyReviewEditor, AnomalyThresholdEditor, AnomalyTrainingEditor } from "./adApprovals";
+import { NlpLabelingEditor, NlpPrepEditor, NlpReviewEditor, NlpTopicsEditor, NlpTrainingEditor } from "./nlpApprovals";
 
 // Phase 4: one editor per approval kind, shared by the Pipeline page and the Approval Center.
 // The server validates every edit with the same rules as an agent's plan; its reasons are shown here.
@@ -20,6 +21,11 @@ export const KIND_LABEL = {
   anomaly_prep_plan: "Anomalies: preparation",
   anomaly_training_plan: "Anomaly models & budget",
   anomaly_threshold: "Anomalies: cut-off",
+  nlp_review: "Text: task & columns",
+  nlp_prep_plan: "Text: cleaning & privacy",
+  nlp_labeling: "Text: check AI labels",
+  nlp_training_plan: "Text models & budget",
+  nlp_topics: "Text: topics",
 };
 
 export const STATUS_TONE = {
@@ -100,6 +106,11 @@ export function ApprovalPanel({ payload, onDecide, busy, error }) {
   if (kind === "anomaly_prep_plan") return <AnomalyPrepEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "anomaly_training_plan") return <AnomalyTrainingEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "anomaly_threshold") return <AnomalyThresholdEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "nlp_review") return <NlpReviewEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "nlp_prep_plan") return <NlpPrepEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "nlp_labeling") return <NlpLabelingEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "nlp_training_plan") return <NlpTrainingEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "nlp_topics") return <NlpTopicsEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "ts_cleaning_plan") return <TsCleaningEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "ts_training_plan") return <TsTrainingEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "training_plan") return <TrainingEditor payload={payload} decide={decide} footer={footer} />;

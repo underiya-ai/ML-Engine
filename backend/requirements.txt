@@ -18,6 +18,11 @@ statsmodels>=0.14
 prophet>=1.1
 # anomaly detection (Phase 7b)
 pyod>=2.0
+# NLP (CPU torch, small pretrained text models, spaCy names/entities.
+# Models are fetched once with scripts/download_models.py, then used offline.
+torch>=2.4
+sentence-transformers>=3.0
+spacy>=3.8,<3.9
 joblib
 threadpoolctl
 

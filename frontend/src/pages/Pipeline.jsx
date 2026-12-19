@@ -55,16 +55,29 @@ const AD_STEPS = [
   { id: "recommend", label: "Unusual rows", agents: ["anomaly_evaluation", "recommendation", "final_report"], note: "Flagged rows and why" },
 ];
 
+// Phase 7c: the NLP Lead Agent's steps (free text is the main content)
+const NLP_STEPS = [
+  { id: "analyse", label: "Read the text", agents: ["modality_router", "nlp_profiler", "nlp_problem"], note: "Text columns and what to learn" },
+  { id: "review", label: "Your review", agents: ["approve_nlp_review"], note: "Task, text and label" },
+  { id: "prep", label: "Clean & mask", agents: ["nlp_preparation", "approve_nlp_prep", "nlp_prep_executor"], note: "Links, emails, phones, names" },
+  { id: "label", label: "Labels / topics", agents: ["nlp_labeling", "approve_nlp_labeling", "nlp_topics", "nlp_topic_namer", "approve_nlp_topics"], note: "AI labels or topics, you check" },
+  { id: "select", label: "Models", agents: ["nlp_model_selection", "approve_nlp_training"], note: "Words, meaning or fine-tuned" },
+  { id: "train", label: "Training", agents: ["nlp_training", "nlp_evaluation", "nlp_topic_output"], note: "Tested on hidden texts" },
+  { id: "recommend", label: "Results", agents: ["recommendation", "final_report"], note: "Best model and why" },
+];
+
 const MODALITIES = [
   { id: "", label: "Auto-detect" },
   { id: "tabular", label: "Table (predict a column)" },
   { id: "time_series", label: "Time series (forecast)" },
   { id: "anomaly", label: "Find unusual rows (anomalies)" },
+  { id: "text", label: "Text (reviews, tickets, emails)" },
 ];
 
 const modalityOf = (run) => run?.modality || run?.routing?.modality;
 const isTimeSeries = (run) => modalityOf(run) === "time_series";
 const isAnomaly = (run) => modalityOf(run) === "anomaly";
+const isText = (run) => modalityOf(run) === "text";
 
 const ACTIVE = ["queued", "running"];
 
@@ -87,10 +100,14 @@ function legacyStepIndex(run) {
   return 0;
 }
 
+// A step may hold agents of different branches (NLP: labelling OR topics OR training), so a step
+// is done once a later step has started, or when the whole run has completed.
 function mlStepIndex(run, steps) {
+  if (run.status === "completed") return steps.length;
   const finished = new Set((run.agent_runs || []).filter((r) => r.status === "succeeded").map((r) => r.agent));
-  const index = steps.findIndex((step) => !step.agents.every((a) => finished.has(a)));
-  return index === -1 ? steps.length : index;
+  const last = steps.reduce((found, step, i) => (step.agents.some((a) => finished.has(a)) ? i : found), -1);
+  if (last === -1) return 0;
+  return steps[last].agents.every((a) => finished.has(a)) ? last + 1 : last;
 }
 
 export default function Pipeline() {
@@ -165,7 +182,7 @@ export default function Pipeline() {
   const data = run.data;
   const legacy = data?.type === "tabular_prep";
   const busy = start.isPending || decide.isPending || retry.isPending || cancel.isPending;
-  const steps = legacy ? LEGACY_STEPS : isTimeSeries(data) ? TS_STEPS : isAnomaly(data) ? AD_STEPS : ML_STEPS;
+  const steps = legacy ? LEGACY_STEPS : isTimeSeries(data) ? TS_STEPS : isAnomaly(data) ? AD_STEPS : isText(data) ? NLP_STEPS : ML_STEPS;
   const index = data ? (legacy ? legacyStepIndex(data) : mlStepIndex(data, steps)) : -1;
   const current = busy ? (start.isPending ? 0 : index) : index;
   const working = busy || ACTIVE.includes(data?.status);
@@ -175,7 +192,7 @@ export default function Pipeline() {
     <>
       <PageHeader
         title="ML Pipeline"
-        subtitle={`Build a model from ${selected.name}. AI agents propose each step; you approve before anything happens. Data with dates becomes a forecast; choose "Find unusual rows" to spot anomalies. The original file never changes.`}
+        subtitle={`Build a model from ${selected.name}. AI agents propose each step; you approve before anything happens. Data with dates becomes a forecast, free text (reviews, tickets) goes to the text agent, and "Find unusual rows" spots anomalies. The original file never changes.`}
         actions={
           canRun && (
             <div className="flex flex-wrap items-end gap-2.5">
@@ -190,7 +207,7 @@ export default function Pipeline() {
                 </select>
               </label>
               <label className="field inline">
-                <span>{modality === "time_series" ? "Value to forecast (optional)" : modality === "anomaly" ? "Known-anomaly label (optional)" : "Target column (optional)"}</span>
+                <span>{modality === "time_series" ? "Value to forecast (optional)" : modality === "anomaly" ? "Known-anomaly label (optional)" : modality === "text" ? "Label column (optional)" : "Target column (optional)"}</span>
                 <select value={target} onChange={(e) => setTarget(e.target.value)} disabled={busy}>
                   <option value="">Auto-detect (agent proposes)</option>
                   {columns.map((c) => (
@@ -316,7 +333,7 @@ function MLRun({ run, canApprove, onDecide, decideError, canStop, onStop, stoppi
   const report = run.report;
   const active = ACTIVE.includes(run.status);
   const trainingStarted = !!(run.agents?.training || run.agents?.evaluation || report?.training ||
-    run.agent_runs?.some((r) => r.agent === "ts_training" || r.agent === "anomaly_training"));
+    run.agent_runs?.some((r) => r.agent === "ts_training" || r.agent === "anomaly_training" || r.agent === "nlp_training" || r.agent === "nlp_topic_output"));
   const [tab, setTab] = useState(trainingStarted ? "models" : "overview");
   // When training finishes, show its results
   useEffect(() => {
@@ -386,7 +403,7 @@ function Overview({ run }) {
     <>
       <div className="stat-grid">
         <Stat label="Data type (modality)" value={routing?.modality ?? "-"} note={routing?.reason} />
-        <Stat label="Target" value={run.target_column ?? "none"} note={run.target_source ? `source: ${run.target_source}` : undefined} />
+        <Stat label="Target" value={run.target_column ?? (run.review?.task === "llm_labeling" ? "label (you + AI)" : "none")} note={run.target_source ? `source: ${run.target_source}` : undefined} />
         <Stat label="Problem type" value={problem?.problem_type ?? "-"} />
         {quality && <Stat label="Quality score" value={`${quality.score}/100`} note={`${quality.critical} critical · ${quality.warning} warnings`} />}
         {report?.agents && (
@@ -773,7 +790,7 @@ function ExecutionCard({ state }) {
   );
 }
 
-const SUGGESTION_LABEL = { anomaly: "unusual rows to find (anomaly detection)", time_series: "a time series", tabular: "a table" };
+const SUGGESTION_LABEL = { text: "free text (NLP)", anomaly: "unusual rows to find (anomaly detection)", time_series: "a time series", tabular: "a table" };
 
 const ARTIFACT_LABELS = {
   anomaly_scored: "Every row with its anomaly score",
@@ -781,6 +798,9 @@ const ARTIFACT_LABELS = {
   encoded: "After categorical encoding",
   scaled: "After scaling (model-ready)",
   ts_cleaned: "Regular timeline, gaps filled",
+  text_prepared: "Cleaned and masked text",
+  text_labeled: "Every row labelled (yours + the model's)",
+  text_topics: "Every row with its topic",
 };
 
 function Downloads({ run }) {

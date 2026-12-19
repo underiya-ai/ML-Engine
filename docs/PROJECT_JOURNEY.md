@@ -313,3 +313,29 @@ Design: [phases/PHASE_7B_ANOMALY_DESIGN.md](phases/PHASE_7B_ANOMALY_DESIGN.md). 
 - **LOF masking:** asli data pe fraud rows ek jhund bana leti thi, LOF ko woh normal lagi (holdout 0.28). Holdout ne pakda; isi liye holdout hai.
 - **Threshold training ke baad hi tay ho sakta hai**, asli score distribution pe; isliye alag gate.
 - **Screenshots ne 2 bug pakde:** table mein checkbox / chips "[object Object]" ban rahe the, aur doosra run pichhle run ke `anomaly_score` / `is_anomaly` columns pe seekh sakta tha.
+
+## Phase 7c: NLP (Text) Lead Agent (20 Dec 2026)
+
+Design: [phases/PHASE_7C_NLP_DESIGN.md](phases/PHASE_7C_NLP_DESIGN.md). User ke faisle: label ho ya na ho dono (prediction, topics, AI labelling); English + multilingual option; models setup script se ek baar download, phir offline; text + baaki columns saath; SetFit-style fine-tuning 7c mein; NER privacy + insight ke liye; summary extractive, LLM summary sirf opt-in; LLM labelling sirf workspace setting on ho to. GPU (Kaggle) wala system deep learning ke saath baad mein.
+
+### Kya bana
+| Kaam | Tool | Kahan |
+|---|---|---|
+| Router: free text main content ho to `text` | pandas | `app/agents/orchestrator/router.py` |
+| Pinned pretrained models (MiniLM English / multilingual, spaCy en / xx), bina symlink, hash check, offline load | huggingface-hub, spaCy | `scripts/download_models.py`, `app/ml/nlp/pretrained.py` |
+| Cleaning + masking (HTML, link, email, phone, naam), language guess, entities | regex, spaCy | `app/ml/nlp/text.py` |
+| Text features: TF-IDF, frozen embeddings (disk cache), SetFit-style fine-tuning (khud ka torch loop) | scikit-learn, sentence-transformers, PyTorch | `app/ml/nlp/featurize.py` |
+| 8 text models, shared Trainer ka subclass | scikit-learn, LightGBM, Optuna | `app/ml/nlp/models.py`, `app/ml/nlp/train.py`, `app/ml/train.py` |
+| Explanation (words, galtiyan), topics (K-Means + silhouette + c-TF-IDF), labelling sample + agreement | numpy, scikit-learn | `app/ml/nlp/explain.py`, `topics.py`, `labeling.py` |
+| Workspace setting `llm_data_sharing` (default off, sirf admin) | SQLAlchemy, Alembic | `app/models/organization.py`, `app/services/privacy.py`, `app/api/v1/workspaces.py` |
+| Agents + 5 approval gates + subgraph | LangGraph | `app/agents/nlp/` |
+| Naye versions `text_prepared`, `text_labeled`, `text_topics`; registry; `/predict` pe label + words ya topic | joblib | `app/ml/nlp/bundle.py`, `app/ml/inference.py` |
+| UI: "Text" data type, 7 steps, 5 approval forms (labels table, topic bar chart + naam), text results, sidebar mein "AI data sharing", Models pe text box | React | `components/nlpApprovals.jsx`, `components/textFindings.jsx`, `pages/Pipeline.jsx`, `pages/Models.jsx`, `App.jsx` |
+| Tests | pytest | `tests/test_nlp.py` (151 total) |
+
+### Seekh
+- **Privacy ek setting nahi, ek rule hai.** Setting band ho to LLM ko sirf column facts jaate hain; test check karta hai ki koi text row prompt mein na ho. Setting DB se har baar taaza padhi jaati hai.
+- **Duplicates = chhupi leakage.** Same text train aur test dono mein ho to score jhootha accha dikhta hai; prediction ke liye duplicate hatana zaroori (validator band karne nahi deta).
+- **Windows pe Hugging Face cache symlink banata hai** (Developer Mode chahiye). Hal: `local_dir` mein pinned revision download, 0 symlinks.
+- **Model jo use karta hai aur insaan ko jo dikhate hain, alag ho sakta hai.** Model "tra" jaise tukde use karta hai; explanation sirf poore words dikhata hai.
+- **Live run ne 4 bug pakde** jo unit tests se chhoot gaye the (topic count, mask tags dobara cleaning pe, explanation words, stepper). Isliye har phase ke baad asli LLM + browser check.

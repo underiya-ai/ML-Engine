@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useCan } from "../hooks";
-import { Badge, Card, Empty, ErrorBox, JsonView, Loader, PageHeader, Stat, Tabs } from "../components/ui";
+import { Badge, Card, DataTable, Empty, ErrorBox, JsonView, Loader, PageHeader, Stat, Tabs, fmt } from "../components/ui";
+import { ForecastChart } from "../components/charts";
 
 const STAGE_TONE = { production: "aqua", staging: "blue", none: "neutral", archived: "amber" };
 const score = (v) => (v == null ? "-" : Number(v).toFixed(4));
@@ -137,7 +138,7 @@ function ModelDetail({ modelId }) {
                 <th>Version</th>
                 <th>Model</th>
                 <th>Stage</th>
-                <th>CV score</th>
+                <th>{m.problem_type === "forecasting" ? "Backtest" : "CV score"}</th>
                 <th>Holdout</th>
                 <th>Requests</th>
                 <th>Actions</th>
@@ -192,16 +193,17 @@ function VersionPanel({ modelId, version }) {
   if (card.isLoading) return <Loader text="Loading model card..." />;
   if (card.error) return <ErrorBox error={card.error} />;
   const c = card.data;
+  const forecasting = c.problem_type === "forecasting";
   return (
     <Card
       title={`Version ${version} · ${c.version.label}`}
-      subtitle="Try it, run a CSV, read its card, or call it from your own code."
+      subtitle={forecasting ? "See its forecast, read its card, or call it from your own code." : "Try it, run a CSV, read its card, or call it from your own code."}
       actions={<Badge tone={STAGE_TONE[c.version.stage]}>{c.version.stage}</Badge>}
     >
       <Tabs
         tabs={[
-          { id: "try", label: "Try it" },
-          { id: "batch", label: "Batch CSV" },
+          { id: "try", label: forecasting ? "Forecast" : "Try it" },
+          ...(forecasting ? [] : [{ id: "batch", label: "Batch CSV" }]),
           { id: "card", label: "Model card" },
           { id: "api", label: "Use from code" },
         ]}
@@ -215,11 +217,64 @@ function VersionPanel({ modelId, version }) {
           ))}
         </div>
       )}
-      {tab === "try" && <TryIt modelId={modelId} version={version} card={c} />}
+      {tab === "try" && (forecasting ? <ForecastIt modelId={modelId} version={version} card={c} /> : <TryIt modelId={modelId} version={version} card={c} />)}
       {tab === "batch" && <BatchPredict modelId={modelId} version={version} card={c} />}
       {tab === "card" && <ModelCard card={c} />}
       {tab === "api" && <UseFromCode modelId={modelId} version={version} card={c} />}
     </Card>
+  );
+}
+
+// Phase 7a: a forecasting model needs no input rows, only how many steps ahead
+function ForecastIt({ modelId, version, card }) {
+  const info = card.forecast || {};
+  const [horizon, setHorizon] = useState(info.horizon || 7);
+  const canPredict = useCan("model:predict");
+  const run = useMutation({ mutationFn: () => api.forecast(modelId, version, Number(horizon)) });
+  const rows = run.data?.forecast || [];
+
+  return (
+    <div className="mt-4 flex flex-col gap-4">
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          run.mutate();
+        }}
+      >
+        <label className="field inline">
+          <span>
+            Steps ahead (1-{info.max_horizon ?? "?"}, {info.frequency})
+          </span>
+          <input className="input w-32" type="number" min={1} max={info.max_horizon} value={horizon} onChange={(e) => setHorizon(e.target.value)} />
+        </label>
+        <button className="button" disabled={!canPredict || run.isPending}>
+          {run.isPending ? "Forecasting..." : "Show forecast"}
+        </button>
+        <span className="muted text-sm">
+          Starts after {String(info.last_timestamp || "").replace("T00:00:00", "")}, the last point the model was trained on.
+        </span>
+      </form>
+      {run.error && <ErrorBox error={run.error} />}
+      {rows.length > 0 && (
+        <>
+          <ForecastChart history={info.history || { timestamps: [], values: [] }} future={rows} height={280} />
+          <DataTable
+            columns={["Date", `Forecast ${card.target}`, "80% range", "95% range"]}
+            rows={rows.map((f) => [
+              f.timestamp.replace("T00:00:00", ""),
+              fmt(f.forecast),
+              `${fmt(f.lower_80)} to ${fmt(f.upper_80)}`,
+              `${fmt(f.lower_95)} to ${fmt(f.upper_95)}`,
+            ])}
+            maxHeight={260}
+          />
+          <p className="muted m-0 text-xs">
+            {run.data.model} v{run.data.version} · {run.data.latency_ms} ms · {run.data.interval_note}
+          </p>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -357,12 +412,12 @@ function ModelCard({ card }) {
     <div className="flex flex-col gap-4">
       <div className="grid gap-3 sm:grid-cols-3">
         <Stat label="Problem" value={card.problem_type} note={card.target ? `target: ${card.target}` : undefined} />
-        <Stat label={`CV ${card.version.metric}`} value={score(card.version.cv_mean)} note={`± ${score(card.version.cv_std)}`} />
+        <Stat label={`${card.problem_type === "forecasting" ? "Backtest" : "CV"} ${card.version.metric}`} value={score(card.version.cv_mean)} note={`± ${score(card.version.cv_std)}`} />
         <Stat label="Trials" value={card.training?.trials ?? "-"} note={`rank ${card.training?.rank ?? "-"} in its run`} />
       </div>
       {metrics.length > 0 && (
         <>
-          <h3>Holdout metrics (20% never used for tuning)</h3>
+          <h3>{card.problem_type === "forecasting" ? "Holdout metrics (the last points of the series, never used for tuning)" : "Holdout metrics (20% never used for tuning)"}</h3>
           <div className="grid gap-2 sm:grid-cols-4">
             {metrics.map(([k, v]) => (
               <Stat key={k} label={k} value={score(v)} />
@@ -410,10 +465,12 @@ function ModelCard({ card }) {
 }
 
 function UseFromCode({ modelId, version, card }) {
-  const body = JSON.stringify({ records: [card.example_record] }, null, 2);
-  const curl = `curl -X POST "${window.location.origin}/api/v1/models/${modelId}/predict?version=${version}" \\
+  const forecasting = card.problem_type === "forecasting";
+  const payload = forecasting ? { horizon: card.forecast?.horizon ?? 7 } : { records: [card.example_record] };
+  const body = JSON.stringify(payload, null, 2);
+  const curl = `curl -X POST "${window.location.origin}/api/v1/models/${modelId}/${forecasting ? "forecast" : "predict"}?version=${version}" \\
   -H "X-API-Key: <your key>" -H "Content-Type: application/json" \\
-  -d '${JSON.stringify({ records: [card.example_record] })}'`;
+  -d '${JSON.stringify(payload)}'`;
   return (
     <div className="flex flex-col gap-3 text-sm">
       <p>

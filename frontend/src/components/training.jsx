@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { useCan } from "../hooks";
 import { api } from "../api";
 import { Badge, BulletList, Card, DataTable, Empty, Stat, fmt } from "./ui";
-import { HBars } from "./charts";
+import { ForecastChart, HBars } from "./charts";
 
 // Phase 5: the training approval (the user picks the models), the live training panel and the results.
 // Every number shown here comes from the server (model_candidates / workflow events); nothing is estimated in the UI.
@@ -339,12 +339,13 @@ export function LivePanel({ run, canStop, onStop, stopping }) {
 // --- results ------------------------------------------------------------------------
 
 export function Leaderboard({ rows, live, runId }) {
+  const forecasting = rows.some((r) => r.algorithm.startsWith("ts_"));
   const metric = rows.find((r) => r.metric)?.metric;
   const lower = rows.find((r) => r.metric)?.lower_is_better;
   return (
     <>
       <h3>
-        Leaderboard {metric && <span className="muted text-sm font-normal">· cross-validated {metric}{lower ? " (lower is better)" : ""}</span>}
+        Leaderboard {metric && <span className="muted text-sm font-normal">· {forecasting ? "backtest" : "cross-validated"} {metric}{lower ? " (lower is better)" : ""}</span>}
       </h3>
       <div className="table-wrap">
         <table>
@@ -353,7 +354,7 @@ export function Leaderboard({ rows, live, runId }) {
               <th>#</th>
               <th>Model</th>
               <th>Status</th>
-              <th>CV score</th>
+              <th>{forecasting ? "Backtest" : "CV score"}</th>
               <th>± std</th>
               <th>Baseline</th>
               <th>Trials</th>
@@ -412,6 +413,8 @@ export function TrainingResults({ run }) {
   const best = rows.find((r) => r.rank === 1);
   const [picked, setPicked] = useState(null);
   const shown = rows.find((r) => r.algorithm === picked) || best;
+  const forecast = evaluation.forecast;
+  const forecasting = evaluation.problem_type === "forecasting";
 
   if (report.training?.skipped) return <div className="info-box">ℹ Training skipped: {report.training.skipped}</div>;
   if (!rows.length) return <Empty>No model has been trained in this run yet.</Empty>;
@@ -441,7 +444,49 @@ export function TrainingResults({ run }) {
         </Card>
       )}
 
-      <Card title="Models" subtitle="CV scores come from the training split; the holdout column is the 20% test split, never used for tuning.">
+      {forecast && shown && forecast.models[shown.algorithm] && (
+        <Card
+          title={`Forecast: ${shown.label}`}
+          subtitle={`The dashed line is what the model forecast for the last ${evaluation.horizon} points, which it never saw: compare it with the actual line. After the data ends comes the real forecast, with 80% and 95% ranges from its backtest errors.`}
+          actions={
+            <select value={shown.algorithm} onChange={(e) => setPicked(e.target.value)} aria-label="Model">
+              {rows
+                .filter((r) => r.rank)
+                .map((r) => (
+                  <option key={r.algorithm} value={r.algorithm}>
+                    {r.label}
+                  </option>
+                ))}
+            </select>
+          }
+        >
+          <ForecastChart
+            history={forecast.history}
+            holdoutStart={forecast.holdout_start}
+            holdout={forecast.models[shown.algorithm].holdout}
+            future={forecast.models[shown.algorithm].future}
+          />
+          <DataTable
+            columns={["Date", "Forecast", "80% range", "95% range"]}
+            rows={forecast.models[shown.algorithm].future.map((f) => [
+              f.timestamp.replace("T00:00:00", ""),
+              fmt(f.forecast),
+              `${fmt(f.lower_80)} to ${fmt(f.upper_80)}`,
+              `${fmt(f.lower_95)} to ${fmt(f.upper_95)}`,
+            ])}
+            maxHeight={240}
+          />
+        </Card>
+      )}
+
+      <Card
+        title="Models"
+        subtitle={
+          forecasting
+            ? "Scores come from backtesting on the past (each window trains only on earlier data); the holdout column is the last part of the series, never used for tuning."
+            : "CV scores come from the training split; the holdout column is the 20% test split, never used for tuning."
+        }
+      >
         <Leaderboard rows={rows} runId={run.id} />
       </Card>
 

@@ -262,3 +262,28 @@ Design: [phases/PHASE_6_DESIGN.md](phases/PHASE_6_DESIGN.md)
 - **Training-serving skew:** client raw columns bhejta hai, engineered features (jaise date parts) server pe wahi code dobara banata hai.
 - **JS object mein duplicate key chupchap overwrite karti hai.** `api.models` do baar likha gaya tha, leaderboard khaali dikh raha tha. Screenshot se pakda; isliye UI ko asli browser mein dekhna zaroori hai, sirf build pass hona kaafi nahi.
 - **UI har kisi ke liye:** technical shabd ("Router → Profiler") hata ke seedhi bhasha ("Agents read the data and find the target"), sidebar ko 3 steps mein baanta.
+
+## Phase 7a: Time-Series Lead Agent (19 Dec 2026)
+
+Design: [phases/PHASE_7A_TIMESERIES_DESIGN.md](phases/PHASE_7A_TIMESERIES_DESIGN.md). Phase 7 ka pehla specialist; baaki (Anomaly, NLP, Graph, Vision) ek-ek karke.
+
+### Kya bana
+| Kaam | Tool | Kahan |
+|---|---|---|
+| Router: regular timeline + numeric column = time series (user override se tabular) | pandas | `app/agents/orchestrator/router.py` |
+| Series loading, frequency (daily se yearly, month-end, anchored quarters), regular grid, gap filling, outlier smoothing | pandas `resample` | `app/ml/timeseries/series.py` |
+| Analysis: trend, seasonality (STL strength), stationarity (ADF + KPSS), outliers (MAD) | statsmodels | `app/ml/timeseries/analysis.py` |
+| 8 forecasters, ek interface (`fit` / `predict`); lag models recursive | statsmodels, Prophet, scikit-learn, LightGBM, XGBoost | `app/ml/timeseries/models.py` |
+| Rolling-origin backtest under a budget + Optuna; MASE / MAE / RMSE / sMAPE; intervals from backtest errors | Optuna, numpy | `app/ml/timeseries/backtest.py` |
+| Agents + 3 approval gates + subgraph; shared gate dispatch for services | LangGraph | `app/agents/timeseries/`, `app/agents/approval_gates.py` |
+| Registry: forecasting bundle, `POST /models/{id}/forecast` | joblib | `app/ml/timeseries/bundle.py`, `app/services/registry.py` |
+| UI: time-series steps, 3 approval forms, Series tab, forecast chart, Models "Forecast" | React, Recharts | `components/tsApprovals.jsx`, `components/charts.jsx`, `pages/Pipeline.jsx`, `pages/Models.jsx` |
+| Tests | pytest | `tests/test_timeseries.py` (122 total) |
+
+### Seekh
+- **Time series mein random split = future se leakage.** Isliye rolling-origin backtest: har window sirf apne se pehle ke data pe train hoti hai; last `horizon` points holdout.
+- **Asli data ne 2 bug pakde jo synthetic tests ne nahi.** (1) 2 saal ke daily data pe STL ne 365-din ke season ko "strength 1.0" diya (sirf 2 cycles = overfit), aur sab models "too short" ho gaye. Fix: sabse chhota strong season, kam se kam 3 cycles. (2) `Promo` (0/1) aur `Sales` ko "series id" maan liya. Fix: (timestamp, id) jodi unique ho aur ids ki ginti per-timestamp rows ke paas ho.
+- **Lambda pickle nahi hota.** Lag model ne estimator banane ka function (lambda) apne andar rakha tha, joblib save fail hota. Ab sirf naam (`"lightgbm"`) aur params rakhta hai.
+- **Prophet pickle-safe nahi** (Stan backend). Uska apna JSON format `__getstate__` / `__setstate__` mein.
+- **Backtest mein jeetne wala holdout mein haar sakta hai** (Prophet: backtest 0.80, holdout 1.29). Isliye dono number dikhate hain; recommendation backtest pe, holdout ek imaandaar check.
+- **Interval = asli errors.** Har step ke 80%/95% range backtest ke absolute errors ke quantile se; model ke apne assumptions pe nahi.

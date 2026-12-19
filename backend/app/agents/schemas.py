@@ -198,3 +198,51 @@ class Recommendation(BaseModel):
     summary: str
     reasons: list[str] = Field(default_factory=list)
     tradeoffs: list[str] = Field(default_factory=list)
+
+
+# --- Phase 7a: Time-Series Lead Agent -------------------------------------------
+
+class TimestampCandidate(BaseModel):
+    column: str
+    frequency: str
+    points: int
+    rows_per_timestamp: float = 1.0
+    reason: str = ""
+
+
+class SeriesCandidate(BaseModel):
+    column: str
+    values: int
+
+
+class TsProfile(BaseModel):
+    """Rules only: which columns can be the timeline, the value to forecast, or a series id."""
+    timestamps: list[TimestampCandidate]
+    targets: list[str]
+    series_columns: list[SeriesCandidate] = Field(default_factory=list)
+    rows: int = 0
+
+
+class ForecastProblem(BaseModel):
+    timestamp_column: str
+    target_column: str
+    horizon: int = Field(ge=1, le=365)
+    reason: str = ""
+
+
+class TsAnalysisSummary(BaseModel):
+    """Headline facts of the time-series analysis (every number computed by statsmodels / numpy)."""
+    frequency: str
+    points: int
+    missing_timestamps: int
+    season_period: int | None
+    trend: Literal["up", "down", "flat"]
+    stationary: bool | None
+    outliers: int
+    findings: list[str] = Field(default_factory=list)
+
+
+class TsCleaningPlan(BaseModel):
+    fill_method: Literal["linear", "ffill", "zero"]
+    outliers: Literal["keep", "smooth"]
+    reason: str = ""

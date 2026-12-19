@@ -36,18 +36,20 @@ from app.repositories.tenant import TenantContext, WorkflowRepository
 from app.services import audit, versions
 from app.services.storage import dataset_prefix, get_storage
 from app.workflows.runtime import get_graph
-from app.agents.tabular.gates import GATE_NODES
+from app.agents.approval_gates import GATE_NODES
 from app.agents.tabular.graph import REVIEW_NODE
 from app.workflows.tabular_prep import APPROVAL_NODE
 
 
 logger = logging.getLogger(__name__)
 
-# stage -> graph state key. Order = lineage order (cleaned's parent is the input, encoded's is cleaned, ...)
+# stage -> graph state key (the key is only used by Phase 1 runs). Order = lineage order: cleaned's
+# parent is the input, encoded's is cleaned, ... A time-series run has one stage, ts_cleaned.
 ARTIFACTS = {
     "cleaned": "cleaned_file_path",
     "encoded": "encoded_file_path",
     "scaled": "scaled_file_path",
+    "ts_cleaned": "ts_cleaned_file_path",
 }
 LEGACY = "tabular_prep"
 APPROVAL_TTL = timedelta(days=7)
@@ -214,7 +216,7 @@ def _register_outputs(db: Session, workflow: Workflow) -> None:
     for stage in ARTIFACTS:
         path = paths.get(stage)
         if not path:
-            break
+            continue  # stages of another specialist, or not produced yet
         if stage in existing:
             parent = existing[stage]
             continue

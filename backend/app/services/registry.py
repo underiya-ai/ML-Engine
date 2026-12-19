@@ -25,7 +25,8 @@ from app.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from app.core.json_utils import to_jsonable
 from app.core.permissions import has_permission
 from app.ml import inference
-from app.ml.models import ALGORITHMS
+from app.ml.catalog import describe
+from app.ml.timeseries import bundle as ts_bundle
 from app.models import ModelCandidate, ModelVersion, PredictionRequest, RegisteredModel, Workflow
 from app.repositories.tenant import TenantContext, WorkflowRepository
 from app.services import audit
@@ -34,6 +35,8 @@ from app.services.tabular_io import replace_with_retry
 
 
 DEPLOY_STAGES = ("production", "archived")
+FORECASTING = "forecasting"
+CARD_HISTORY = 120  # recent points kept in the model card, for the forecast chart
 
 
 @dataclass(frozen=True)
@@ -80,10 +83,9 @@ def get_version(db: Session, model: RegisteredModel, version: int) -> ModelVersi
 # ---------------------------------------------------------------------------
 
 def version_dict(row: ModelVersion) -> dict:
-    algo = ALGORITHMS.get(row.algorithm)
     return {
         "id": str(row.id), "version": row.version, "algorithm": row.algorithm,
-        "label": algo.label if algo else row.algorithm, "stage": row.stage, "metric": row.metric,
+        "label": describe(row.algorithm)[0], "stage": row.stage, "metric": row.metric,
         "cv_mean": row.cv_mean, "cv_std": row.cv_std, "test_metrics": row.test_metrics,
         "workflow_id": str(row.workflow_id) if row.workflow_id else None, "mlflow_run_id": row.mlflow_run_id,
         "input_schema": row.signature.get("input_schema"), "size_bytes": row.size_bytes,
@@ -179,6 +181,7 @@ def register(db: Session, ctx: TenantContext, *, workflow_id: uuid.UUID, algorit
             "classes": [str(c) for c in bundle["classes"]] if bundle.get("classes") else None,
             "input_schema": inference.bundle_schema(bundle), "features": bundle["features"],
             "feature_plan": bundle.get("feature_plan") or [], "legacy_file": "input_schema" not in bundle,
+            **({"forecast": _forecast_signature(bundle)} if bundle["problem_type"] == FORECASTING else {}),
         }),
         library_versions=bundle.get("library_versions") or {},
         training_info=to_jsonable({
@@ -234,12 +237,33 @@ def set_stage(db: Session, ctx: TenantContext, model_id: uuid.UUID, number: int,
 # Card and export
 # ---------------------------------------------------------------------------
 
+def _forecast_signature(bundle: dict) -> dict:
+    return {"horizon": bundle["horizon"], "max_horizon": ts_bundle.max_horizon(bundle),
+            "frequency": bundle["frequency"], "freq_alias": bundle["freq_alias"],
+            "last_timestamp": bundle["last_timestamp"], "series": bundle.get("series") or {},
+            "history": {k: v[-CARD_HISTORY:] for k, v in (bundle.get("history") or {}).items()}}
+
+
+def _forecast_usage(model: RegisteredModel, v: ModelVersion) -> dict:
+    info = v.signature.get("forecast") or {}
+    return {
+        "api": f"POST /api/v1/models/{model.id}/forecast?version={v.version}  "
+               f"with header X-API-Key and body {{\"horizon\": {info.get('horizon', 7)}}}",
+        "python": ("import joblib\n"
+                   f"bundle = joblib.load('{model.name}-v{v.version}.joblib')\n"
+                   "values = bundle['forecaster'].predict(bundle['horizon'])  # steps after bundle['last_timestamp']"),
+        "note": "Only load model files you trust: joblib files can run code when loaded.",
+    }
+
+
 def card(db: Session, ctx: TenantContext, model_id: uuid.UUID, number: int) -> dict:
     model = get_model(db, ctx, model_id)
     v = get_version(db, model, number)
     schema = v.signature.get("input_schema") or []
     example = {c["name"]: c.get("example") for c in schema}
+    forecasting = v.signature.get("problem_type") == FORECASTING
     return {
+        "forecast": v.signature.get("forecast"),
         "model": {"id": str(model.id), "name": model.name, "description": model.description},
         "version": version_dict(v),
         "problem_type": v.signature.get("problem_type"), "target": v.signature.get("target"),
@@ -249,7 +273,7 @@ def card(db: Session, ctx: TenantContext, model_id: uuid.UUID, number: int) -> d
         "training": v.training_info, "library_versions": v.library_versions, "sha256": v.sha256,
         "warnings": inference.version_warnings(v.library_versions),
         "example_record": example,
-        "usage": {
+        "usage": _forecast_usage(model, v) if forecasting else {
             "api": f"POST /api/v1/models/{model.id}/predict?version={v.version}  "
                    "with header X-API-Key and body {\"records\": [<example_record>]}",
             "python": ("import joblib, pandas as pd\n"
@@ -293,20 +317,41 @@ def resolve(db: Session, caller: Caller, model_id: uuid.UUID, number: int | None
 def predict(db: Session, caller: Caller, model_id: uuid.UUID, number: int | None, frame: pd.DataFrame,
             batch: bool = False) -> tuple[dict, dict]:
     model, version = resolve(db, caller, model_id, number)
-    settings = get_settings()
+    if model.problem_type == FORECASTING:
+        raise BadRequest("This is a forecasting model: use /forecast with a horizon", code="use_forecast")
     started = time.perf_counter()
-    bundle = inference.load_verified(get_storage().path(version.artifact_key), version.sha256,
-                                     settings.model_cache_size)
-    result = inference.predict(bundle, frame)
+    result = inference.predict(_load(version), frame)
+    return _record(db, caller, model, version, rows=len(frame), started=started, batch=batch), result
+
+
+def forecast(db: Session, caller: Caller, model_id: uuid.UUID, number: int | None, horizon: int) -> tuple[dict, dict]:
+    model, version = resolve(db, caller, model_id, number)
+    if model.problem_type != FORECASTING:
+        raise BadRequest("Only forecasting models have /forecast; use /predict", code="not_forecasting")
+    started = time.perf_counter()
+    bundle = _load(version)
+    rows = ts_bundle.forecast(bundle, horizon)
+    meta = _record(db, caller, model, version, rows=horizon, started=started, batch=False)
+    return meta, {"target": bundle["target"], "frequency": bundle["frequency"],
+                  "last_timestamp": bundle["last_timestamp"], "forecast": rows,
+                  "interval_note": "80% / 95% intervals come from the model's backtest errors"}
+
+
+def _load(version: ModelVersion) -> dict:
+    return inference.load_verified(get_storage().path(version.artifact_key), version.sha256,
+                                   get_settings().model_cache_size)
+
+
+def _record(db: Session, caller: Caller, model: RegisteredModel, version: ModelVersion, *, rows: int, started: float,
+            batch: bool) -> dict:
     latency = round((time.perf_counter() - started) * 1000, 2)
     db.add(PredictionRequest(organization_id=caller.organization_id, model_version_id=version.id,
                              source=caller.source, user_id=caller.user_id, api_key_id=caller.api_key_id,
-                             rows=len(frame), latency_ms=latency, batch=batch))
+                             rows=rows, latency_ms=latency, batch=batch))
     db.commit()
-    meta = {"model_id": str(model.id), "model": model.name, "version": version.version, "stage": version.stage,
-            "problem_type": model.problem_type, "rows": len(frame), "latency_ms": latency,
+    return {"model_id": str(model.id), "model": model.name, "version": version.version, "stage": version.stage,
+            "problem_type": model.problem_type, "rows": rows, "latency_ms": latency,
             "warnings": inference.version_warnings(version.library_versions)}
-    return meta, result
 
 
 def usage(db: Session, ctx: TenantContext, model_id: uuid.UUID) -> dict:

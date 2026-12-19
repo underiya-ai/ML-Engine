@@ -4,9 +4,10 @@ Modality router: which specialist should handle this dataset?
 Deterministic signals with evidence, no LLM: column kinds come from the saved EDA profile
 and a sample of the data. Every modality gets a score (0-1) and the reasons behind it.
 
-Phase 3 policy: tabular runs whenever the data can be handled as a table; other detected
-modalities are reported as suggestions. Image datasets cannot be handled as a table, so
-they stop with status "unsupported" until the Computer Vision agent exists (Phase 7).
+Policy: a regular timeline with a numeric column goes to the Time-Series agent (Phase 7a);
+otherwise tabular runs whenever the data can be handled as a table. Other detected modalities
+are reported as suggestions, and the user can override the choice when starting a run. Image
+datasets stop with status "unsupported" until the Computer Vision agent exists.
 """
 
 import re
@@ -17,7 +18,8 @@ from app.agents.tabular.context import load_profile
 from app.services.tabular_io import read_table
 
 
-SUPPORTED = {"tabular"}
+SUPPORTED = {"tabular", "time_series"}
+TIME_SERIES_MIN_SCORE = 0.75
 SAMPLE_ROWS = 20_000
 MIN_SERIES_POINTS = 20
 REGULAR_SHARE = 0.8
@@ -103,13 +105,15 @@ def detect(state) -> dict:
         modality, reason = state.modality_override, "chosen by the user"
     elif scores["image"] >= 0.9:
         modality, reason = "image", "the data is a list of images"
+    elif scores["time_series"] >= TIME_SERIES_MIN_SCORE and any(k == "numeric" for k in kinds.values()):
+        modality, reason = "time_series", "a regular timeline with a numeric value to forecast"
     elif scores["tabular"] > 0:
         modality, reason = "tabular", "the data can be handled as a table"
     else:
         modality = max((k for k in scores if k != "tabular"), key=lambda k: scores[k])
         reason = "no numeric or categorical features"
 
-    suggestions = [k for k, v in scores.items() if k != modality and k != "tabular" and v >= 0.7]
+    suggestions = [k for k, v in scores.items() if k != modality and v >= 0.7]
     return {
         "modality": modality,
         "supported": modality in SUPPORTED,

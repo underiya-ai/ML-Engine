@@ -1,8 +1,9 @@
 """
 Master ML Orchestrator (parent LangGraph).
 
-START → modality_router ─┬─ tabular      → tabular_lead (subgraph) → final_report → END
-                         └─ other / none → unsupported             → final_report → END
+START → modality_router ─┬─ tabular      → tabular_lead (subgraph)      → final_report → END
+                         ├─ time_series  → time_series_lead (subgraph)  → final_report → END
+                         └─ other / none → unsupported                  → final_report → END
 
 Phase 7 adds the other specialists as more subgraphs and more router branches.
 """
@@ -12,10 +13,11 @@ from langgraph.graph import END, START, StateGraph
 from app.agents.base import step_run
 from app.agents.orchestrator import router
 from app.agents.tabular.graph import build_tabular_graph
+from app.agents.timeseries.graph import build_time_series_graph
 from app.workflows.ml_state import WorkflowState
 
 
-SPECIALISTS = {"tabular": "tabular_lead"}
+SPECIALISTS = {"tabular": "tabular_lead", "time_series": "time_series_lead"}
 
 
 def modality_router(state: WorkflowState) -> dict:
@@ -82,12 +84,14 @@ def build_ml_graph(checkpointer):
     graph = StateGraph(WorkflowState)
     graph.add_node("modality_router", modality_router)
     graph.add_node("tabular_lead", build_tabular_graph())
+    graph.add_node("time_series_lead", build_time_series_graph())
     graph.add_node("unsupported", unsupported)
     graph.add_node("final_report", final_report)
 
     graph.add_edge(START, "modality_router")
-    graph.add_conditional_edges("modality_router", choose_specialist, ["tabular_lead", "unsupported"])
-    graph.add_edge("tabular_lead", "final_report")
+    graph.add_conditional_edges("modality_router", choose_specialist, [*SPECIALISTS.values(), "unsupported"])
+    for node in SPECIALISTS.values():
+        graph.add_edge(node, final_report.__name__)
     graph.add_edge("unsupported", "final_report")
     graph.add_edge("final_report", END)
     return graph.compile(checkpointer=checkpointer)

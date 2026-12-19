@@ -8,8 +8,9 @@ METRICS = {
     "classification": ("f1_macro", "accuracy", "balanced_accuracy", "roc_auc"),
     "regression": ("rmse", "mae", "r2"),
     "clustering": ("silhouette",),
+    "forecasting": ("mase", "mae", "rmse", "smape"),
 }
-LOWER_IS_BETTER = {"rmse", "mae", "davies_bouldin"}
+LOWER_IS_BETTER = {"rmse", "mae", "davies_bouldin", "mase", "smape"}
 SILHOUETTE_SAMPLE = 10_000
 
 

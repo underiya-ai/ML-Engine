@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import NotFound
 from app.ml.metrics import LOWER_IS_BETTER
-from app.ml.models import ALGORITHMS
+from app.ml.catalog import describe
 from app.models import ModelCandidate, Notification, Workflow
 from app.repositories.tenant import TenantContext
 from app.services.storage import get_storage
@@ -33,10 +33,10 @@ def leaderboard(db: Session, workflow: Workflow) -> list[dict]:
     rows = db.scalars(select(ModelCandidate).where(ModelCandidate.workflow_id == workflow.id)).all()
     out = []
     for row in sorted(rows, key=_sort_key):
-        algo = ALGORITHMS.get(row.algorithm)
+        label, family = describe(row.algorithm)
         out.append({
-            "algorithm": row.algorithm, "label": algo.label if algo else row.algorithm,
-            "family": algo.family if algo else None, "status": row.status, "reason": row.reason,
+            "algorithm": row.algorithm, "label": label,
+            "family": family, "status": row.status, "reason": row.reason,
             "metric": row.metric, "lower_is_better": (row.metric or "") in LOWER_IS_BETTER,
             "cv_mean": row.cv_mean, "cv_std": row.cv_std, "baseline_score": row.baseline_score,
             "params": row.params or {}, "trials": row.trials, "fit_seconds": row.fit_seconds,

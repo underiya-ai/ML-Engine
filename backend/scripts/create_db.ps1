@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Creates the PostgreSQL role and database for the Autonomous ML Platform,
+  Creates the PostgreSQL role and database for ML Engine,
   writes DATABASE_URL / SECRET_KEY to backend\.env, and runs the migrations.
 
 .EXAMPLE

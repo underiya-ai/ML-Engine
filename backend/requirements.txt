@@ -47,3 +47,5 @@ python-dotenv
 pytest
 httpx
 jupyter
+# experiment tracking client (the MLflow server runs as its own service)
+mlflow-skinny>=3.0

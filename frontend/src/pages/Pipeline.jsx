@@ -22,15 +22,15 @@ import { LivePanel, TrainingResults } from "../components/training";
 
 // Phase 3 orchestrator: each step lists the agents / executors that belong to it
 const ML_STEPS = [
-  { id: "analyse", label: "Route & analyse", agents: ["modality_router", "data_profiler", "data_quality", "column_roles", "problem_identification"], note: "Router → Profiler → Quality → Roles → Problem" },
-  { id: "review", label: "Your review", agents: ["human_review"], note: "Target + columns to remove" },
-  { id: "plan", label: "Missing & outliers", agents: ["missing_values", "outliers"], note: "Two agents in parallel" },
-  { id: "clean", label: "Cleaning", agents: ["data_cleaning", "approve_cleaning", "cleaning_executor"], note: "Plan → your approval → pandas" },
-  { id: "encode", label: "Encoding", agents: ["encoding", "approve_encoding", "encoding_executor"], note: "Plan → your approval → sklearn" },
-  { id: "scale", label: "Scaling", agents: ["scaling", "approve_scaling", "scaling_executor"], note: "Plan → your approval → sklearn" },
-  { id: "select", label: "Models", agents: ["feature_engineering", "model_selection", "approve_training"], note: "Features → model shortlist → your choice" },
-  { id: "train", label: "Training", agents: ["training", "evaluation"], note: "CV + Optuna in a worker → holdout test" },
-  { id: "recommend", label: "Recommendation", agents: ["recommendation", "final_report"], note: "Best model, rule-checked" },
+  { id: "analyse", label: "Route & analyse", agents: ["modality_router", "data_profiler", "data_quality", "column_roles", "problem_identification"], note: "Agents read the data and find the target" },
+  { id: "review", label: "Your review", agents: ["human_review"], note: "You confirm target & columns" },
+  { id: "plan", label: "Missing & outliers", agents: ["missing_values", "outliers"], note: "Gaps and extreme values" },
+  { id: "clean", label: "Cleaning", agents: ["data_cleaning", "approve_cleaning", "cleaning_executor"], note: "Fix missing values & outliers" },
+  { id: "encode", label: "Encoding", agents: ["encoding", "approve_encoding", "encoding_executor"], note: "Turn text into numbers" },
+  { id: "scale", label: "Scaling", agents: ["scaling", "approve_scaling", "scaling_executor"], note: "Put numbers on one scale" },
+  { id: "select", label: "Models", agents: ["feature_engineering", "model_selection", "approve_training"], note: "You pick which models to try" },
+  { id: "train", label: "Training", agents: ["training", "evaluation"], note: "Train, tune and test" },
+  { id: "recommend", label: "Recommendation", agents: ["recommendation", "final_report"], note: "The best model, explained" },
 ];
 
 const ACTIVE = ["queued", "running"];
@@ -138,7 +138,7 @@ export default function Pipeline() {
     <>
       <PageHeader
         title="ML Pipeline"
-        subtitle={`The orchestrator routes ${selected.name} to a specialist agent team. Agents only plan (validated output); pandas / sklearn executors do the work. Nothing is removed without your review, every stage becomes a new dataset version, and the original never changes.`}
+        subtitle={`Build a model from ${selected.name}. AI agents propose each step (cleaning, encoding, models); you approve before anything happens. The original file never changes.`}
         actions={
           canRun && (
             <div className="flex flex-wrap items-end gap-2.5">

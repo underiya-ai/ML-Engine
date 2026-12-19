@@ -22,7 +22,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "Autonomous ML Platform"
+    app_name: str = "ML Engine"
     environment: Literal["development", "test", "production"] = "development"
 
     # Database (sync psycopg 3 driver, which avoids the Windows ProactorEventLoop issue)
@@ -52,6 +52,19 @@ class Settings(BaseSettings):
     worker_cpus: int | None = None  # threads one training job may use; default: all cores - 1
     # Upper limit on any training budget, in seconds (tests and demos). None = the approved budget.
     training_budget_cap_seconds: float | None = None
+
+    # Experiment tracking (Phase 6). None = MLflow off. Dev: sqlite:///C:/aml/mlflow.db;
+    # production: the MLflow server service on 127.0.0.1 (never public).
+    mlflow_tracking_uri: str | None = None
+    mlflow_experiment_prefix: str = "aml"
+    mlflow_artifact_root: str | None = None  # None: local storage (sqlite) or the server default
+    mlflow_ui_url: str | None = None         # link shown in the app, e.g. http://127.0.0.1:5000
+
+    # Inference (Phase 6)
+    predict_max_rows: int = 1000
+    predict_file_max_rows: int = 100_000
+    predict_file_max_mb: int = 50
+    model_cache_size: int = 8
 
     # HTTP
     frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173"

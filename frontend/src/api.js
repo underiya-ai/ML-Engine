@@ -166,6 +166,28 @@ export const api = {
   models: (id) => request(`/workflows/${id}/models`),
   downloadModel: (id, algorithm) => downloadFile(`/workflows/${id}/models/${algorithm}/download`, `${algorithm}.joblib`),
 
+  // model registry and inference (Phase 6)
+  registryModels: () => request("/models"),
+  model: (id) => request(`/models/${id}`),
+  registerModel: (body) => request("/models", json("POST", body)),
+  setStage: (id, version, stage) => request(`/models/${id}/versions/${version}/stage`, json("POST", { stage })),
+  modelCard: (id, version) => request(`/models/${id}/versions/${version}/card`),
+  modelUsage: (id) => request(`/models/${id}/usage`),
+  downloadModelVersion: (id, version, filename) => downloadFile(`/models/${id}/versions/${version}/download`, filename),
+  predict: (id, version, records) => request(`/models/${id}/predict${query({ version })}`, json("POST", { records })),
+  predictFile: async (id, version, file, filename) => {
+    const form = new FormData();
+    form.append("file", file);
+    const blob = await (await raw(`/models/${id}/predict-file${query({ version })}`, { method: "POST", body: form })).blob();
+    const url = URL.createObjectURL(blob);
+    Object.assign(document.createElement("a"), { href: url, download: filename }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+  trackingStatus: () => request("/tracking/status"),
+  apiKeys: () => request("/api-keys"),
+  createApiKey: (body) => request("/api-keys", json("POST", body)),
+  revokeApiKey: (id) => request(`/api-keys/${id}`, { method: "DELETE" }),
+
   // notifications
   notifications: () => request("/notifications?limit=30"),
   markNotificationsRead: (ids) => request("/notifications/read", json("POST", { ids: ids || null })),

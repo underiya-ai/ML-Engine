@@ -71,6 +71,12 @@ export function Empty({ children }) {
   return <div className="empty">{children}</div>;
 }
 
+// 0.46153846153846156 -> 0.4615 (the exact value is in the downloads)
+function cellText(cell) {
+  if (typeof cell === "number" && !Number.isInteger(cell)) return String(Number(cell.toFixed(4)));
+  return String(cell);
+}
+
 export function DataTable({ columns, rows, maxHeight = 420 }) {
   return (
     <div className="table-wrap" style={{ maxHeight }}>
@@ -87,7 +93,7 @@ export function DataTable({ columns, rows, maxHeight = 420 }) {
             <tr key={i}>
               {row.map((cell, j) => (
                 <td key={j} className={cell === null ? "null-cell" : ""}>
-                  {cell === null || cell === undefined ? "—" : String(cell)}
+                  {cell === null || cell === undefined ? "—" : cellText(cell)}
                 </td>
               ))}
             </tr>
@@ -148,3 +154,16 @@ export const fmt = (value, digits = 2) => {
   if (abs !== 0 && (abs >= 1e6 || abs < 1e-3)) return value.toExponential(2);
   return value.toLocaleString(undefined, { maximumFractionDigits: digits });
 };
+
+// Thin multicolor line (brand colors), used under the logo
+export function AccentBar({ className = "" }) {
+  return (
+    <div className={`accent-bar ${className}`} aria-hidden="true">
+      <span className="bg-brand-500" />
+      <span className="bg-berry" />
+      <span className="bg-sun" />
+      <span className="bg-leaf" />
+      <span className="bg-grape" />
+    </div>
+  );
+}

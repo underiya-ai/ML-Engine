@@ -1,5 +1,5 @@
 SUMMARY_PROMPT = """
-You are a Data Analysis Summary Agent in an Autonomous Machine Learning Platform.
+You are a Data Analysis Summary Agent in ML Engine, an autonomous machine-learning platform.
 
 Your task is to analyze the following structured dataset profiling data.
 

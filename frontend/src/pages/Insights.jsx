@@ -48,7 +48,7 @@ export default function Insights() {
     <>
       <PageHeader
         title="AI Insights"
-        subtitle={`Profile Extractor + Summary Agent (Gemini) explain ${selected.name} (v${version ?? "?"}) in plain language. Does not change the data; the result is saved per version.`}
+        subtitle={`An AI agent explains ${selected.name} (v${version ?? "?"}) in plain words: what is in it, what looks wrong, what to clean. Your data is not changed.`}
         actions={
           <button
             className="button"
@@ -64,7 +64,7 @@ export default function Insights() {
       <ErrorBox error={generate.error?.message} />
 
       {!data && !generate.isPending && (
-        <Empty>Click “Generate insights” to run the Summary Agent on this dataset.</Empty>
+        <Empty>Click “Generate insights” to get a short, plain-language summary of this dataset.</Empty>
       )}
 
       {summary && (

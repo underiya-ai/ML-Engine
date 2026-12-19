@@ -1,16 +1,24 @@
 import { useState } from "react";
+import { LogoMark } from "../components/Logo";
+import { AccentBar } from "../components/ui";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { login, register } from "../auth";
 
 function AuthShell({ title, subtitle, children, footer }) {
   return (
-    <div className="min-h-screen grid place-items-center bg-slate-50 p-6">
+    <div className="min-h-screen grid place-items-center bg-canvas p-6">
       <div className="w-full max-w-sm">
-        <div className="mb-6 flex items-center gap-2 text-slate-900">
-          <span className="text-2xl text-brand-500">◆</span>
-          <span className="font-semibold">Autonomous ML Platform</span>
+        <div className="mb-6 flex flex-col items-center gap-3 text-center">
+          <LogoMark size={56} />
+          <div>
+            <div className="text-2xl font-semibold tracking-tight text-ink">
+              ML <span className="text-brand-500">Engine</span>
+            </div>
+            <div className="muted text-sm">Upload data, let AI agents build a model, approve each step.</div>
+          </div>
         </div>
-        <div className="card">
+        <div className="card overflow-hidden">
+          <AccentBar className="-mx-6 -mt-5 mb-5 rounded-none" />
           <h1 className="text-xl font-semibold">{title}</h1>
           <p className="muted mt-1 mb-5">{subtitle}</p>
           {children}

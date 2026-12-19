@@ -26,7 +26,8 @@ from app.ml import evaluate as ml_eval
 from app.ml import metrics as M
 from app.ml.models import ALGORITHMS
 from app.ml.train import Result, Trainer, TrainingPlan
-from app.models import ModelCandidate
+from app.models import ModelCandidate, Workflow
+from app.services import tracking
 from app.services.storage import get_storage
 
 
@@ -142,13 +143,16 @@ def evaluation(state) -> dict:
                          key=_sort_key(metric))
         model_dir = Path(state.output_dir) / "models"
         root = get_storage().path("")
-        leaderboard, best_pipe = [], None
+        leaderboard, best_pipe, tracked = [], None, []
         for rank, candidate in enumerate(trained, start=1):
             signals.check(state.workflow_id)
             pipe, report = ml_eval.final_fit(trainer, candidate.algorithm, candidate.params or {})
             path = ml_eval.save(pipe, data, candidate.algorithm, metric, model_dir)
             if rank == 1:
                 best_pipe = pipe
+            tracked.append({"algorithm": candidate.algorithm, "label": ALGORITHMS[candidate.algorithm].label,
+                            "params": candidate.params, "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std,
+                            "test_metrics": report, "path": path})
             _upsert(state, candidate.algorithm, rank=rank, test_metrics=report,
                     artifact_key=Path(path).resolve().relative_to(Path(root).resolve()).as_posix(),
                     finished_at=datetime.now(timezone.utc))
@@ -160,6 +164,7 @@ def evaluation(state) -> dict:
                                 "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std,
                                 "trials": candidate.trials, "fit_seconds": candidate.fit_seconds,
                                 "holdout": {k: v for k, v in report.items() if not isinstance(v, (dict, list))}})
+        _track(state, data, metric, tracked)
         importance = ml_eval.importance(best_pipe, data, metric) if best_pipe is not None else []
         if importance:
             _upsert(state, trained[0].algorithm, details={"importance": importance})
@@ -170,3 +175,26 @@ def evaluation(state) -> dict:
                    "classes": [str(c) for c in data.classes] if data.classes else None}
         step.output = summary
     return {"evaluation": summary}
+
+
+def _track(state, data, metric: str, models: list[dict]) -> None:
+    """MLflow is best effort: a failure becomes a warning in the live log, never a failed run."""
+    if not models or not tracking.enabled():
+        return
+    signals.check(state.workflow_id)
+    workflow_id, organization_id = _ids(state)
+    try:
+        with get_sessionmaker()() as db:
+            workspace_id = db.get(Workflow, workflow_id).workspace_id
+        run_ids = tracking.log_workflow(
+            organization_id=organization_id, workspace_id=workspace_id, workflow_id=workflow_id,
+            dataset_id=state.dataset_id, problem_type=data.problem_type, target=data.target, metric=metric,
+            rows_train=len(data.X_train), rows_test=len(data.X_test) if data.X_test is not None else 0,
+            models=models)
+    except Exception as exc:  # noqa: BLE001 - tracking must not break training
+        events.emit_for(state, f"MLflow tracking failed, training results are safe: {type(exc).__name__}: "
+                               f"{str(exc)[:200]}", step="evaluation", level="warning")
+        return
+    for algorithm, run_id in run_ids.items():
+        _upsert(state, algorithm, mlflow_run_id=run_id)
+    events.emit_for(state, f"Logged {len(run_ids)} model(s) to MLflow", step="evaluation")

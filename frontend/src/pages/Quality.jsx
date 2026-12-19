@@ -78,7 +78,7 @@ export default function Quality() {
     <>
       <PageHeader
         title="Data Quality"
-        subtitle={`Rule-based checks for ${selected.name} (v${version ?? "?"}). No AI: every issue shows how many rows it affects and a suggested fix. Nothing is changed in your data.`}
+        subtitle={`Problems found in ${selected.name} (v${version ?? "?"}), how many rows each one affects, and how to fix it. Nothing is changed in your data.`}
         actions={
           <>
             <label className="field inline">

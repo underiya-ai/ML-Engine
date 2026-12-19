@@ -1,5 +1,5 @@
 SCALING_PLAN_PROMPT = """
-You are a Scaling Planning Agent in an Autonomous ML Platform.
+You are a Scaling Planning Agent in ML Engine, an autonomous machine-learning platform.
 
 Your job is to create a safe and data-aware scaling plan for the dataset.
 

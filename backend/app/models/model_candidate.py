@@ -42,4 +42,5 @@ class ModelCandidate(IdMixin, TimestampMixin, Base):
     fit_seconds: Mapped[float | None] = mapped_column(Float)
     rank: Mapped[int | None] = mapped_column(Integer)
     artifact_key: Mapped[str | None] = mapped_column(String(512))
+    mlflow_run_id: Mapped[str | None] = mapped_column(String(64))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

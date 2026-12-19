@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
+import { useCan } from "../hooks";
 import { api } from "../api";
 import { Badge, BulletList, Card, DataTable, Empty, Stat, fmt } from "./ui";
 import { HBars } from "./charts";
@@ -372,17 +374,20 @@ export function Leaderboard({ rows, live, runId }) {
                   <Badge tone={STATUS_TONE[r.status]}>{r.status}</Badge>
                 </td>
                 <td>{score(r.cv_mean)}</td>
-                <td className="muted">{score(r.cv_std)}</td>
-                <td className="muted">{score(r.baseline_score)}</td>
+                <td className="text-ink-2">{score(r.cv_std)}</td>
+                <td className="text-ink-2">{score(r.baseline_score)}</td>
                 <td>{r.trials ?? "-"}</td>
                 <td>{seconds(r.fit_seconds)}</td>
                 {!live && <td>{score(r.test_metrics?.[r.metric])}</td>}
                 {runId && (
                   <td>
                     {r.download_available ? (
-                      <button className="link" onClick={() => api.downloadModel(runId, r.algorithm)}>
-                        .joblib
-                      </button>
+                      <span className="flex gap-3">
+                        <button className="link" onClick={() => api.downloadModel(runId, r.algorithm)}>
+                          .joblib
+                        </button>
+                        <RegisterButton runId={runId} algorithm={r.algorithm} label={r.label} />
+                      </span>
                     ) : (
                       "-"
                     )}
@@ -416,7 +421,7 @@ export function TrainingResults({ run }) {
       {recommendation?.algorithm && (
         <Card
           title={`Recommended: ${rows.find((r) => r.algorithm === recommendation.algorithm)?.label || recommendation.algorithm}`}
-          subtitle="Rule-checked: it must be statistically tied with the best score, and its text may only quote numbers from the results."
+          subtitle="Chosen from the real results: it scores as well as the best model, and every number below comes from training."
           actions={recAgent && <Badge tone={recAgent.source === "llm" ? "blue" : "amber"}>{recAgent.source}</Badge>}
           className="approval-card"
         >
@@ -459,7 +464,7 @@ export function TrainingResults({ run }) {
           {Object.keys(shown.params || {}).length > 0 && (
             <>
               <h3>Best hyperparameters</h3>
-              <DataTable columns={["Parameter", "Value"]} rows={Object.entries(shown.params).map(([k, v]) => [k, String(v)])} maxHeight={240} />
+              <DataTable columns={["Parameter", "Value"]} rows={Object.entries(shown.params).map(([k, v]) => [k, v === null ? "default" : v])} maxHeight={240} />
             </>
           )}
         </Card>
@@ -547,5 +552,56 @@ function HoldoutMetrics({ metrics }) {
         </p>
       )}
     </>
+  );
+}
+
+// Register a trained model in the registry (an existing name gets a new version)
+function RegisterButton({ runId, algorithm, label }) {
+  const canWrite = useCan("model:write");
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const mutation = useMutation({
+    mutationFn: () => api.registerModel({ workflow_id: runId, algorithm, name: name.trim() }),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["registry-models"] });
+      setOpen(false);
+      navigate(`/models?model=${data.model.id}`);
+    },
+  });
+  if (!canWrite) return null;
+  if (!open) {
+    return (
+      <button className="link" onClick={() => setOpen(true)} title={`Register ${label} in the model registry`}>
+        Register
+      </button>
+    );
+  }
+  return (
+    <form
+      className="flex items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim()) mutation.mutate();
+      }}
+    >
+      <input
+        className="input py-1"
+        autoFocus
+        placeholder="model name"
+        value={name}
+        maxLength={120}
+        onChange={(e) => setName(e.target.value)}
+        aria-label="Model name"
+      />
+      <button className="button py-1" disabled={!name.trim() || mutation.isPending}>
+        {mutation.isPending ? "..." : "Save"}
+      </button>
+      <button type="button" className="link" onClick={() => setOpen(false)}>
+        Cancel
+      </button>
+      {mutation.error && <span className="text-xs text-red-700">{mutation.error.message}</span>}
+    </form>
   );
 }

@@ -1,5 +1,5 @@
 CLEANING_PROMPT = """
-You are a Data Cleaning Agent in an Autonomous ML Platform.
+You are a Data Cleaning Agent in ML Engine, an autonomous machine-learning platform.
 
 Create a SAFE cleaning plan using ONLY the provided information.
 Do NOT clean the dataset yourself.

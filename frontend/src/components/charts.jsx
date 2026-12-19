@@ -14,7 +14,7 @@ import {
 import { fmt } from "./ui";
 
 // Single-series charts use one blue; the heatmap is blue <-> gray <-> red (diverging)
-const SERIES = "#257de0";
+const SERIES = "#2d6be4";
 const GRID = "#e7e7e7";
 const AXIS = "#c2c2c2";
 const INK_2 = "#666666";
@@ -132,7 +132,7 @@ export function SignedBars({ data, labelKey, valueKey }) {
         />
         <Bar dataKey={valueKey} radius={4} label={{ position: "right", fill: INK_2, fontSize: 11, formatter: (v) => fmt(v, 2) }}>
           {data.map((d, i) => (
-            <Cell key={i} fill={d[valueKey] >= 0 ? "#257de0" : "#ec4647"} />
+            <Cell key={i} fill={d[valueKey] >= 0 ? "#2d6be4" : "#e8333c"} />
           ))}
         </Bar>
       </BarChart>

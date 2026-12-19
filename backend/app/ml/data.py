@@ -49,6 +49,7 @@ class TrainingData:
     notes: list[str] = field(default_factory=list)
     seed: int = 0
     column_plans: dict[str, dict] = field(default_factory=dict)  # what each column gets (UI / report)
+    feature_plan: list[dict] = field(default_factory=list)      # engineered features, replayed at inference
 
 
 def _approved_actions(approved: dict, kind: str) -> list[dict]:
@@ -122,7 +123,7 @@ def prepare(state, feature_plan: list[dict], exclude: list[str], problem_type: s
     classes = None
     if target is None:
         return TrainingData(problem_type, None, X, None, None, None, None, numeric, categorical, excluded, added,
-                            notes, seed)
+                            notes, seed, feature_plan=list(feature_plan))
 
     y = df[target]
     stratify = None
@@ -139,7 +140,7 @@ def prepare(state, feature_plan: list[dict], exclude: list[str], problem_type: s
                                                         stratify=stratify)
     notes.append(f"holdout test set: {len(X_test)} rows (20%), never used for tuning")
     return TrainingData(problem_type, target, X_train, y_train, X_test, y_test, classes, numeric, categorical,
-                        excluded, added, notes, seed)
+                        excluded, added, notes, seed, feature_plan=list(feature_plan))
 
 
 def build_preprocessor(data: TrainingData, approved: dict) -> ColumnTransformer:

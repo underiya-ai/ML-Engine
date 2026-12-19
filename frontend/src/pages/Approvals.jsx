@@ -36,7 +36,7 @@ export default function Approvals() {
     <>
       <PageHeader
         title="Approvals"
-        subtitle="Every workflow stops before it changes data: at the review and before cleaning, encoding and scaling. Approve as proposed, edit the plan (the same rules as the agents apply), or reject to cancel the run. Open questions expire after 7 days."
+        subtitle="The pipeline pauses here before it changes your data or starts training. Approve the plan, edit it, or reject it to stop the run."
       />
       <Tabs tabs={FILTERS} active={filter} onChange={(f) => (setFilter(f), setOpenId(null))} />
       <ErrorBox error={list.error?.message} />

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
+import { Icon } from "./icons";
 import { useAppStore } from "../store";
 
 const ICON = { run_completed: "✔", run_failed: "✖", approval_needed: "⏸", run_cancelled: "■" };
@@ -38,11 +39,12 @@ export function NotificationBell() {
   return (
     <div className="relative">
       <button
-        className="flex w-full items-center justify-between rounded px-2 py-1.5 text-sm text-slate-300 hover:bg-slate-800 hover:text-white"
+        className="nav-link w-full border-0 bg-transparent text-left"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
       >
-        <span>🔔 Notifications</span>
+        <Icon name="bell" />
+        <span className="flex-1">Notifications</span>
         {unread > 0 && (
           <span className="nav-count" aria-label={`${unread} unread`}>
             {unread}

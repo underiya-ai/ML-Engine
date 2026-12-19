@@ -1,8 +1,8 @@
 """RBAC: role -> permissions, kept in one place so it is easy to change later."""
 
-_VIEWER = {"workspace:read", "project:read", "dataset:read", "workflow:read", "member:read"}
-_MEMBER = _VIEWER | {"dataset:write", "workflow:write", "workflow:approve"}
-_ADMIN = _MEMBER | {"workspace:write", "project:write", "member:manage"}
+_VIEWER = {"workspace:read", "project:read", "dataset:read", "workflow:read", "member:read", "model:read"}
+_MEMBER = _VIEWER | {"dataset:write", "workflow:write", "workflow:approve", "model:write", "model:predict"}
+_ADMIN = _MEMBER | {"workspace:write", "project:write", "member:manage", "model:deploy", "apikey:manage"}
 _OWNER = _ADMIN | {"organization:delete"}
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {

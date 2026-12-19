@@ -45,7 +45,7 @@ export default function Datasets() {
     <>
       <PageHeader
         title="Datasets"
-        subtitle="Upload a CSV once, then explore it in any section: EDA, AI Insights, Profile Report or the ML Pipeline. Original files are never modified."
+        subtitle="Start here: upload a CSV file. Then explore it in any section on the left. Your original file is never changed."
       />
 
       {canWrite && (

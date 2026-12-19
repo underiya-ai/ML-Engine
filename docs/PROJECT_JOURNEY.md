@@ -1,4 +1,4 @@
-# Project Journey: Autonomous ML Platform
+# Project Journey: ML Engine
 
 Ye document batata hai ki project ab tak **step-by-step kaise bana**: har chhota kaam, kis file mein, aur kaunsi technology kyun use hui.
 Ye git history (23 commits, 11 Aug 2026 → 23 Aug 2026) aur code padh kar likha gaya hai.
@@ -239,3 +239,26 @@ Design: [phases/PHASE_5_DESIGN.md](phases/PHASE_5_DESIGN.md)
 - **Leakage:** Phase 3-4 mein scaler poore data pe fit hota tha. Ab pehle split, phir fit, sirf train pe. Test isse check karta hai.
 - **Imaandari:** UI ka har number database se aata hai. LLM ka text bhi check hota hai: jo number results mein nahi, woh poora jawab reject.
 - **Windows path limit:** model files gehre folder mein jaati hain, isliye `STORAGE_ROOT` 55 characters tak seemit kiya, aur startup pe check hota hai.
+
+## Phase 6: Experiment aur Model Management (19 Dec 2026)
+
+Design: [phases/PHASE_6_DESIGN.md](phases/PHASE_6_DESIGN.md)
+
+### Kya bana
+| Kaam | Tool | Kahan |
+|---|---|---|
+| Experiment tracking: har workflow ek parent run, har trained model ek child run (params, CV, holdout metrics, model file) | MLflow (`mlflow-skinny` client, `MlflowClient` with explicit URI) | `app/services/tracking.py`, `training.py` (`_track`) |
+| Model registry: naam, versions, stages, ek hi production version | Postgres tables + partial unique index | `app/models/registry.py`, `app/services/registry.py` |
+| Model file mein feature plan + input schema + library versions | joblib bundle format 2 | `app/ml/evaluate.py`, `app/ml/inference.py` |
+| Inference: JSON aur CSV, raw columns pe wahi feature engineering, SHA-256 check, LRU cache | pandas, joblib, hashlib | `app/ml/inference.py`, `app/api/v1/models.py` |
+| API keys (sirf hash save, ek baar dikhti hai, revoke, expiry) aur usage count | SHA-256, `prediction_requests` table | `app/services/api_keys.py` |
+| UI: Models page (Try it, Batch CSV, Model card, Use from code, API keys), leaderboard pe Register; poore app ka naya saaf design | React, plain SVG icons, Tailwind | `pages/Models.jsx`, `components/icons.jsx`, `App.jsx`, `styles.css` |
+| Tests | pytest | `tests/test_registry.py` (100 total) |
+
+### Seekh
+- **MLflow tenant nahi samajhta**, isliye registry apne Postgres mein rakhi; MLflow sirf tracking. Source of truth ek jagah.
+- **MLflow 3 ka file store maintenance mode mein hai** (Windows pe test se pata chala). Dev ke liye sqlite, production mein alag MLflow server service.
+- **joblib = pickle = code chal sakta hai.** Isliye registry ki file ka SHA-256 DB mein, aur load se pehle match. Test mein file mein ek byte joda to 409.
+- **Training-serving skew:** client raw columns bhejta hai, engineered features (jaise date parts) server pe wahi code dobara banata hai.
+- **JS object mein duplicate key chupchap overwrite karti hai.** `api.models` do baar likha gaya tha, leaderboard khaali dikh raha tha. Screenshot se pakda; isliye UI ko asli browser mein dekhna zaroori hai, sirf build pass hona kaafi nahi.
+- **UI har kisi ke liye:** technical shabd ("Router → Profiler") hata ke seedhi bhasha ("Agents read the data and find the target"), sidebar ko 3 steps mein baanta.

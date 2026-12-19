@@ -1,5 +1,5 @@
 CATEGORICAL_PLAN_PROMPT = """
-You are a Categorical Encoding Planning Agent in an Autonomous ML Platform.
+You are a Categorical Encoding Planning Agent in ML Engine, an autonomous machine-learning platform.
 
 Your job is to create a safe encoding plan for categorical columns.
 

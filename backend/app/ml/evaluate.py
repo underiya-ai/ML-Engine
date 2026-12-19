@@ -9,6 +9,7 @@ import numpy as np
 from sklearn.inspection import permutation_importance
 
 from app.ml import metrics as M
+from app.ml.inference import input_schema, library_versions
 from app.ml.models import ALGORITHMS
 from app.services.tabular_io import replace_with_retry
 
@@ -47,11 +48,13 @@ def importance(pipe, data, metric: str) -> list[dict]:
 
 
 def save(pipe, data, algorithm: str, metric: str, directory: Path) -> Path:
-    """The fitted pipeline plus what is needed to use it (Phase 6 serves it). Our own files only."""
+    """The fitted pipeline plus what inference needs: feature plan, raw input schema, library versions."""
     directory.mkdir(parents=True, exist_ok=True)
     bundle = {"pipeline": pipe, "algorithm": algorithm, "label": ALGORITHMS[algorithm].label,
               "problem_type": data.problem_type, "target": data.target, "classes": data.classes,
-              "features": list(data.X_train.columns), "metric": metric}
+              "features": list(data.X_train.columns), "metric": metric,
+              "feature_plan": data.feature_plan, "input_schema": input_schema(data),
+              "library_versions": library_versions(), "bundle_format": 2}
     final = directory / f"{algorithm}.joblib"
     fd, tmp = tempfile.mkstemp(dir=directory, suffix=".part")
     os.close(fd)

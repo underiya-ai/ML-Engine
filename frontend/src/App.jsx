@@ -14,17 +14,38 @@ import Insights from "./pages/Insights";
 import ProfileReport from "./pages/ProfileReport";
 import Pipeline from "./pages/Pipeline";
 import Approvals from "./pages/Approvals";
+import Models from "./pages/Models";
 import { NotificationBell } from "./components/notifications";
+import { Icon } from "./components/icons";
+import { AccentBar } from "./components/ui";
+import { Brand } from "./components/Logo";
 
-// Every feature has its own section
-const SECTIONS = [
-  { to: "/datasets", label: "Datasets", hint: "Upload, versions & preview" },
-  { to: "/eda", label: "Automatic EDA", hint: "Charts & stats, no AI" },
-  { to: "/quality", label: "Data Quality", hint: "Issues, fixes & score" },
-  { to: "/insights", label: "AI Insights", hint: "Summary Agent" },
-  { to: "/report", label: "Profile Report", hint: "YData profiling" },
-  { to: "/pipeline", label: "ML Pipeline", hint: "Agents plan, you approve" },
-  { to: "/approvals", label: "Approvals", hint: "Decisions waiting for you", badge: "approvals" },
+// Every feature has its own section, grouped in the order people use them
+const GROUPS = [
+  {
+    step: 1,
+    title: "Understand your data",
+    items: [
+      { to: "/datasets", label: "Datasets", hint: "Upload, versions & preview", icon: "database" },
+      { to: "/eda", label: "Automatic EDA", hint: "Charts & statistics", icon: "chart" },
+      { to: "/quality", label: "Data Quality", hint: "Problems & fixes", icon: "shield" },
+      { to: "/insights", label: "AI Insights", hint: "Summary in plain words", icon: "sparkles" },
+      { to: "/report", label: "Profile Report", hint: "Full detailed report", icon: "report" },
+    ],
+  },
+  {
+    step: 2,
+    title: "Build a model",
+    items: [
+      { to: "/pipeline", label: "ML Pipeline", hint: "Agents plan, you approve", icon: "flow" },
+      { to: "/approvals", label: "Approvals", hint: "Decisions waiting for you", icon: "check", badge: "approvals" },
+    ],
+  },
+  {
+    step: 3,
+    title: "Use your model",
+    items: [{ to: "/models", label: "Models", hint: "Predict, deploy & API keys", icon: "cube" }],
+  },
 ];
 
 export default function App() {
@@ -59,6 +80,7 @@ export default function App() {
           <Route path="/report" element={<ProfileReport />} />
           <Route path="/pipeline" element={<Pipeline />} />
           <Route path="/approvals" element={<Approvals />} />
+          <Route path="/models" element={<Models />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
@@ -110,111 +132,122 @@ function Layout() {
   };
 
   return (
-    <div className="grid min-h-screen grid-cols-1 lg:grid-cols-[264px_1fr]">
+    <div className="grid min-h-screen grid-cols-1 lg:grid-cols-[272px_1fr]">
       <aside className="sidebar">
-        <div className="flex items-center gap-2.5 px-1.5">
-          <span className="text-2xl text-brand-300">◆</span>
-          <div>
-            <strong className="block text-[15px]">Autonomous ML</strong>
-            <small className="text-slate-400">Platform</small>
-          </div>
+        <div className="flex flex-col gap-3 px-2">
+          <Brand />
+          <AccentBar />
         </div>
 
-        {memberships.length > 1 && (
-          <label className="field dark">
-            <span>Organization</span>
-            <select value={membership?.organization_id ?? ""} onChange={(e) => setOrganization(e.target.value)}>
-              {memberships.map((m) => (
-                <option key={m.organization_id} value={m.organization_id}>
-                  {m.organization_name}
+        <div className="context-box">
+          {memberships.length > 1 && (
+            <label className="field">
+              <span>Organization</span>
+              <select value={membership?.organization_id ?? ""} onChange={(e) => setOrganization(e.target.value)}>
+                {memberships.map((m) => (
+                  <option key={m.organization_id} value={m.organization_id}>
+                    {m.organization_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <label className="field">
+            <span className="flex items-center justify-between">
+              Workspace
+              {canManageWorkspaces && (
+                <button className="link text-xs" onClick={createWorkspace} disabled={creating}>
+                  + New
+                </button>
+              )}
+            </span>
+            <select value={workspaceId ?? ""} onChange={(e) => setWorkspace(e.target.value)}>
+              {workspaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
                 </option>
               ))}
             </select>
           </label>
-        )}
 
-        <label className="field dark">
-          <span className="flex justify-between">
-            Workspace
-            {canManageWorkspaces && (
-              <button className="text-brand-300 hover:underline" onClick={createWorkspace} disabled={creating}>
-                + New
-              </button>
-            )}
-          </span>
-          <select value={workspaceId ?? ""} onChange={(e) => setWorkspace(e.target.value)}>
-            {workspaces.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="field dark">
-          <span>Active dataset</span>
-          <select value={selected?.id ?? ""} onChange={(e) => setSelected(e.target.value)}>
-            {!datasets.length && <option value="">No datasets yet</option>}
-            {datasets.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {selected && versions.length > 0 && (
-          <label className="field dark">
-            <span>Version</span>
-            <select
-              value={followsLatest ? "" : number}
-              onChange={(e) => setVersion(e.target.value ? Number(e.target.value) : null)}
-            >
-              <option value="">Latest (v{selected.latest_version})</option>
-              {[...versions].reverse().map((v) => (
-                <option key={v.version} value={v.version}>
-                  v{v.version} · {v.label}
+          <label className="field">
+            <span>Active dataset</span>
+            <select value={selected?.id ?? ""} onChange={(e) => setSelected(e.target.value)}>
+              {!datasets.length && <option value="">No datasets yet</option>}
+              {datasets.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
                 </option>
               ))}
             </select>
           </label>
-        )}
 
-        <nav className="flex flex-col gap-0.5">
-          {SECTIONS.map((s) => (
-            <NavLink key={s.to} to={s.to} className="nav-link">
-              <span className="flex items-center justify-between">
-                {s.label}
-                {s.badge === "approvals" && pendingCount > 0 && (
-                  <span className="nav-count" aria-label={`${pendingCount} pending`}>
-                    {pendingCount}
-                  </span>
-                )}
-              </span>
-              <small>{s.hint}</small>
-            </NavLink>
+          {selected && versions.length > 0 && (
+            <label className="field">
+              <span>Version</span>
+              <select
+                value={followsLatest ? "" : number}
+                onChange={(e) => setVersion(e.target.value ? Number(e.target.value) : null)}
+              >
+                <option value="">Latest (v{selected.latest_version})</option>
+                {[...versions].reverse().map((v) => (
+                  <option key={v.version} value={v.version}>
+                    v{v.version} · {v.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+
+        <nav className="flex flex-col gap-4" aria-label="Sections">
+          {GROUPS.map((g) => (
+            <div key={g.step}>
+              <div className="nav-group">
+                <span className={`nav-step step-${g.step}`}>{g.step}</span>
+                {g.title}
+              </div>
+              <div className={`flex flex-col gap-0.5 nav-group-${g.step}`}>
+                {g.items.map((s) => (
+                  <NavLink key={s.to} to={s.to} className="nav-link" title={s.hint}>
+                    <Icon name={s.icon} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{s.label}</span>
+                      <small className="block truncate">{s.hint}</small>
+                    </span>
+                    {s.badge === "approvals" && pendingCount > 0 && (
+                      <span className="nav-count" aria-label={`${pendingCount} pending`}>
+                        {pendingCount}
+                      </span>
+                    )}
+                  </NavLink>
+                ))}
+              </div>
+            </div>
           ))}
         </nav>
 
-        <div className="mt-auto">
+        <div className="mt-auto flex flex-col gap-3">
           <NotificationBell />
-        </div>
-
-        <div className="border-t border-slate-700 pt-4 text-sm">
-          <div className="truncate font-medium text-slate-100">{user?.full_name}</div>
-          <div className="truncate text-slate-400">{user?.email}</div>
-          <div className="mt-1 flex items-center justify-between">
-            <span className="rounded bg-slate-800 px-2 py-0.5 text-xs uppercase text-slate-300">
-              {membership?.role}
+          <div className="user-box">
+            <span className="grid size-8 flex-none place-items-center rounded-full bg-brand-50 text-sm font-semibold text-brand-700">
+              {(user?.full_name || user?.email || "?").slice(0, 1).toUpperCase()}
             </span>
-            <button className="text-slate-300 hover:text-white" onClick={() => logout(queryClient)}>
-              Log out
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-medium text-ink">{user?.full_name}</div>
+              <div className="truncate text-xs text-ink-2">
+                {membership?.role} · {user?.email}
+              </div>
+            </div>
+            <button className="icon-button" onClick={() => logout(queryClient)} title="Log out" aria-label="Log out">
+              <Icon name="logout" size={17} />
             </button>
           </div>
         </div>
       </aside>
 
-      <main className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-5 py-7 lg:px-9">
+      <main className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-5 py-8 lg:px-10">
         <Outlet />
       </main>
     </div>

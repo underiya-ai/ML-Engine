@@ -41,7 +41,7 @@ export default function ProfileReport() {
     <>
       <PageHeader
         title="Profile Report"
-        subtitle={`Full YData profiling report for ${selected.name} (v${version ?? "?"}). The first run can take a while on large files; later runs open the saved report.`}
+        subtitle={`The complete, detailed report for ${selected.name} (v${version ?? "?"}). The first time can take a while on big files; after that it opens instantly.`}
         actions={
           url && (
             <>

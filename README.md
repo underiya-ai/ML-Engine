@@ -1,6 +1,6 @@
-# Autonomous ML Platform
+# ML Engine
 
-Upload a CSV, explore it with automatic EDA, get AI insights, and run an agent workflow: a master orchestrator detects the kind of data and hands tabular data to a Tabular Lead Agent whose specialist sub-agents plan cleaning, encoding, scaling and features, then train, tune and compare models (scikit-learn, XGBoost, LightGBM, CatBoost) and recommend one. You approve every plan and choose which models are trained. Runs execute in a background worker with a live log, a Stop button and notifications. Multi-user: every account has its own organization, workspaces and roles, and no organization can see another's data.
+ML Engine is an autonomous machine-learning platform. Upload a CSV, explore it with automatic EDA, get AI insights, and run an agent workflow: a master orchestrator detects the kind of data and hands tabular data to a Tabular Lead Agent whose specialist sub-agents plan cleaning, encoding, scaling and features, then train, tune and compare models (scikit-learn, XGBoost, LightGBM, CatBoost) and recommend one. You approve every plan and choose which models are trained. Runs execute in a background worker with a live log, a Stop button and notifications. Trained models go into a model registry (versions, staging/production), every run is tracked in MLflow when it is configured, and registered models serve predictions over an API (JSON or CSV) for signed-in users or workspace API keys. Multi-user: every account has its own organization, workspaces and roles, and no organization can see another's data.
 
 ```
 backend/    FastAPI + SQLAlchemy + LangGraph (Python 3.12)
@@ -9,7 +9,7 @@ backend/    FastAPI + SQLAlchemy + LangGraph (Python 3.12)
   scripts/    create_db.ps1, import_legacy_uploads.py
   tests/      pytest suite (needs a PostgreSQL test database)
 frontend/   React + Vite + Tailwind + TanStack Query + Zustand + Recharts
-docs/       PROJECT_JOURNEY.md, phases/PHASE_1_DESIGN.md ... PHASE_5_DESIGN.md
+docs/       PROJECT_JOURNEY.md, phases/PHASE_1_DESIGN.md ... PHASE_6_DESIGN.md
 ```
 
 Runs on Windows with no Docker or WSL.
@@ -88,6 +88,10 @@ Without a worker, runs stay "Waiting for a worker". More workers can run side by
 
 Settings for training (in `.env`): `WORKER_CPUS` (CPU threads one job may use; default all but one), `JOB_HEARTBEAT_SECONDS` (10), `JOB_STALE_SECONDS` (120), `TRAINING_BUDGET_CAP_SECONDS` (optional hard cap over the budget the user approves). `STORAGE_ROOT` must be at most 55 characters long so the deepest model file path stays under the Windows 260-character limit (checked at startup).
 
+Experiment tracking (optional): set `MLFLOW_TRACKING_URI`. For a single dev machine a file is enough, e.g. `sqlite:///C:/aml/mlflow.db` (artifacts then go under `STORAGE_ROOT/mlflow`). In production run the MLflow server as its own service from its own venv (`pip install mlflow`, then `mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri postgresql://... --artifacts-destination ...`), never on a public address, and point `MLFLOW_TRACKING_URI` at `http://127.0.0.1:5000`. `MLFLOW_UI_URL` adds a link in the Models page. The app only installs the small `mlflow-skinny` client. If MLflow is down, training still finishes and the live log shows a warning.
+
+Inference limits: `PREDICT_MAX_ROWS` (1000 per JSON request), `PREDICT_FILE_MAX_ROWS` (100000), `PREDICT_FILE_MAX_MB` (50), `MODEL_CACHE_SIZE` (8 loaded models per process).
+
 Open http://localhost:5173 and register. Vite forwards `/api` to the backend, so the browser sees a single origin (IIS will do the same in production). API docs: http://localhost:8000/docs
 
 ### 5. Import the old `backend/uploads/*.csv` files (optional)
@@ -112,7 +116,7 @@ cd backend
 python -m pytest
 ```
 
-LLM agents are replaced by deterministic fakes, so the tests cost nothing and run offline. They cover authentication, refresh-token rotation and reuse detection, tenant isolation, roles, uploads, EDA, and a workflow that pauses for approval, survives a restart, and then completes. Phase 2 adds dataset versions (hashing, encoding detection, duplicates, lineage, Parquet outputs, migration backfill), saved profiles (compute once, refresh, concurrent requests) and every data quality rule. Phase 3 adds the LLM gateway (retries, repair, provider fallback), agent validation and fallbacks, a hostile LLM that tries to change the target, modality routing (time series, images), the review step with target selection, agent run history, legacy runs, and outputs that stay visible while a run is paused or after it fails. Phase 4 adds a human gate before every executor (restart at every gate), approval records, plan edits validated by the same rules as agents (400 with reasons), reject = cancelled with earlier versions kept, retry from checkpoint without re-running finished agents, stale-run detection, approval expiry and tenant isolation of approvals. Phase 5 adds the job queue (claim, heartbeat, a dead worker's job requeued, attempt limit, Stop while queued or running, shutdown), the live log, and training: the training approval and its validation, classification / regression / clustering leaderboards with holdout metrics and saved models, preprocessing fitted on the training split only, the size-based shortlist, retry keeping finished models, Stop during training, and a recommendation LLM that invents numbers being rejected. Tests run jobs inline (`RUN_JOBS_INLINE=true`) and cap the training budget at 3 seconds.
+LLM agents are replaced by deterministic fakes, so the tests cost nothing and run offline. They cover authentication, refresh-token rotation and reuse detection, tenant isolation, roles, uploads, EDA, and a workflow that pauses for approval, survives a restart, and then completes. Phase 2 adds dataset versions (hashing, encoding detection, duplicates, lineage, Parquet outputs, migration backfill), saved profiles (compute once, refresh, concurrent requests) and every data quality rule. Phase 3 adds the LLM gateway (retries, repair, provider fallback), agent validation and fallbacks, a hostile LLM that tries to change the target, modality routing (time series, images), the review step with target selection, agent run history, legacy runs, and outputs that stay visible while a run is paused or after it fails. Phase 4 adds a human gate before every executor (restart at every gate), approval records, plan edits validated by the same rules as agents (400 with reasons), reject = cancelled with earlier versions kept, retry from checkpoint without re-running finished agents, stale-run detection, approval expiry and tenant isolation of approvals. Phase 6 adds the model registry (versions, duplicate and problem-type checks, one production version per model, admin-only production), the model card and download, JSON and CSV prediction with input validation and engineered features recomputed from raw columns, API keys (create, use, revoke, no access to other tenants), a tampered model file being refused, and MLflow tracking (runs, metrics and model files logged; a tracking failure never fails training). Phase 5 adds the job queue (claim, heartbeat, a dead worker's job requeued, attempt limit, Stop while queued or running, shutdown), the live log, and training: the training approval and its validation, classification / regression / clustering leaderboards with holdout metrics and saved models, preprocessing fitted on the training split only, the size-based shortlist, retry keeping finished models, Stop during training, and a recommendation LLM that invents numbers being rejected. Tests run jobs inline (`RUN_JOBS_INLINE=true`) and cap the training budget at 3 seconds.
 
 ## Sections
 
@@ -126,6 +130,7 @@ LLM agents are replaced by deterministic fakes, so the tests cost nothing and ru
 | ML Pipeline | Orchestrator → Tabular Lead Agent: profiler, quality, column roles, problem identification → **your review (target + columns)** → missing values ∥ outliers → cleaning plan → **your approval** → cleaning → encoding plan → **your approval** → encoding → scaling plan → **your approval** → scaling → feature engineering → model selection (dataset complexity profile + rules shortlist) → **your training approval (models, metric, budget, folds, features)** → training (cross-validation + Optuna, successive halving, within the budget) → holdout evaluation, saved models, feature importance → recommendation → report. Live log and leaderboard while it runs, Stop at any time (finished models are kept), retry from checkpoint | Groq (Gemini as fallback provider) |
 | Approvals | Every question any run is waiting on (with a count in the sidebar): approve as proposed, edit the plan (validated by the same rules as agents), or reject; full history of who decided what. Open questions expire after 7 days | No |
 | Notifications | Bell in the sidebar: run completed / failed / cancelled, approval needed | No |
+| Models | Registry of trained models: versions, stages (staging, production, archived), model card (input columns, metrics, libraries), download; **Try it** form, batch CSV predictions, code snippet; API keys for your own systems (admins) | No |
 
 ## API (`/api/v1`)
 
@@ -142,6 +147,9 @@ Every route except `/auth/*` and `/health` needs `Authorization: Bearer <token>`
 | Deprecated | `GET /datasets/{id}/preview`, `/download` (v1), `/eda` |
 | Workflows | `POST /workflows` (`target_column`, `modality` optional), `GET /workflows`, `GET /workflows/{id}`, `GET /workflows/{id}/agents`, `POST /workflows/{id}/resume` (approves the current question; kept for older clients), `POST /workflows/{id}/retry`, `POST /workflows/{id}/cancel` (stops a queued or running run too), `GET /workflows/{id}/artifacts/{cleaned\|encoded\|scaled}`, `GET /workflows/{id}/events?after=` (live log), `GET /workflows/{id}/models` (leaderboard), `GET /workflows/{id}/models/{algorithm}/download` (fitted pipeline, joblib) |
 | Notifications | `GET /notifications?unread_only=`, `POST /notifications/read` (`ids`, or none = all) |
+| Models | `GET/POST /models` (register `workflow_id` + `algorithm` + `name`; same name = new version), `GET /models/{id}`, `GET /models/{id}/usage`, `POST /models/{id}/versions/{n}/stage`, `GET /models/{id}/versions/{n}/card`, `/download`, `GET /tracking/status` |
+| Inference (user token or `X-API-Key`) | `POST /models/{id}/predict?version=` (`{"records": [...]}`; no version = production), `POST /models/{id}/predict-file?version=` (CSV in, CSV with predictions out) |
+| API keys | `GET/POST /api-keys`, `DELETE /api-keys/{id}` (the key is shown once; only its hash is stored) |
 | Approvals | `GET /approvals?status=pending\|approved\|rejected\|cancelled\|expired\|all`, `GET /approvals/{id}`, `POST /approvals/{id}/decision` (`action`: approve \| reject, `plan`, `columns_to_remove`, `target_column`, `comment`); an invalid plan edit returns `400 invalid_plan` with `details` |
 
 Errors always have the same shape: `{"error": {"code", "message", "request_id"}}`.
@@ -156,3 +164,5 @@ An analysis is computed the first time it is opened for a version and then read 
 | Upload, run and approve pipelines | ✔ | ✔ | ✔ | |
 | Manage workspaces, projects, members | ✔ | ✔ | | |
 | Change owners | ✔ | | | |
+| Register models, staging, predict | ✔ | ✔ | ✔ | |
+| Production / archive a model, API keys | ✔ | ✔ | | |

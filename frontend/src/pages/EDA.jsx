@@ -67,7 +67,7 @@ export default function EDA() {
     <>
       <PageHeader
         title="Automatic EDA"
-        subtitle={`Exploratory analysis of ${selected.name} (v${version ?? "?"}). Pure pandas, no AI agents and no pipeline. Computed once per version and saved.`}
+        subtitle={`Charts and numbers that describe ${selected.name} (v${version ?? "?"}): what each column looks like and how columns relate. Calculated, not guessed by AI.`}
         actions={
           data && (
             <label className="field inline">

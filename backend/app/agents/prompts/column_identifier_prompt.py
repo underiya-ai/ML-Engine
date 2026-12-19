@@ -1,5 +1,5 @@
 COLUMN_IDENTIFIER_PROMPT = """
-You are a Column Identifier Agent in an Autonomous ML Platform.
+You are a Column Identifier Agent in ML Engine, an autonomous machine-learning platform.
 
 Your job is to analyze the provided dataset profile and classify the role of EVERY column.
 

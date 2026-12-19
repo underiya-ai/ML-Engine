@@ -307,11 +307,17 @@ function TryIt({ modelId, version, card }) {
         }}
       >
         {card.input_schema.map((col) => (
-          <label key={col.name} className="field">
+          <label key={col.name} className={`field ${col.free_text ? "sm:col-span-2" : ""}`}>
             <span>
               {col.name} <span className="muted">({col.kind}{col.used_for ? `, ${col.used_for}` : ""})</span>
             </span>
-            {col.categories ? (
+            {col.free_text ? (
+              <textarea
+                className="input min-h-24"
+                value={values[col.name] ?? ""}
+                onChange={(e) => setValues({ ...values, [col.name]: e.target.value })}
+              />
+            ) : col.categories ? (
               <select
                 className="input"
                 value={values[col.name] ?? ""}
@@ -374,9 +380,19 @@ function TryIt({ modelId, version, card }) {
             ) : (
               <Stat
                 label={card.problem_type === "clustering" ? "Cluster" : `Predicted ${card.target}`}
-                value={String(row.cluster ?? row.prediction)}
+                value={row.topic ?? String(row.cluster ?? row.prediction)}
                 note={`${predict.data.model} v${predict.data.version} · ${predict.data.latency_ms} ms`}
               />
+            )}
+            {row.top_words?.length > 0 && (
+              <div>
+                <p className="muted m-0 mb-1 text-xs">Words that pushed this answer</p>
+                {row.top_words.map((w) => (
+                  <span key={w} className="reason-chip">
+                    {w}
+                  </span>
+                ))}
+              </div>
             )}
             {row.probabilities && (
               <table>

@@ -58,6 +58,12 @@ class _OutOfTime(Exception):
 
 
 class Trainer:
+    """
+    Specialists reuse this class: a subclass sets `registry` (its own algorithms, same fields:
+    label, space) and overrides `_pipeline` (how one candidate turns raw columns into a model).
+    """
+    registry = ALGORITHMS
+
     def __init__(self, data, preprocessor, plan: TrainingPlan, n_jobs: int,
                  on_event: Callable[..., None], on_result: Callable[[Result], None],
                  should_stop: Callable[[], str | None]):
@@ -86,7 +92,7 @@ class Trainer:
             raise _OutOfTime()
 
     def _pipeline(self, algorithm: str, params: dict) -> Pipeline:
-        algo = ALGORITHMS[algorithm]
+        algo = self.registry[algorithm]
         return Pipeline([("pre", clone(self.pre)),
                          ("model", algo.build(self.problem, params, self.data.seed, self.n_jobs, self.n_classes or 0))])
 
@@ -147,20 +153,24 @@ class Trainer:
                 result.status, result.reason = "failed", f"{type(e).__name__}: {str(e)[:300]}"
                 result.seconds += time.perf_counter() - started
                 self.on_result(result)
-                self.on_event(f"{ALGORITHMS[algorithm].label} failed: {result.reason}", level="warning")
+                self.on_event(f"{self.registry[algorithm].label} failed: {result.reason}", level="warning")
                 continue
             result.status, result.baseline, result.best, result.best_std = "trained", mean, mean, std
             result.trials, result.seconds = 1, result.seconds + time.perf_counter() - started
             self.on_result(result)
-            self.on_event(f"{ALGORITHMS[algorithm].label} baseline {self.plan.metric} {self._show(mean)} "
+            self.on_event(f"{self.registry[algorithm].label} baseline {self.plan.metric} {self._show(mean)} "
                           f"(±{std:.4f}, {result.seconds:.1f}s)", level="progress",
                           data={"algorithm": algorithm, "score": M.to_display(self.plan.metric, mean)})
 
     def _tune(self) -> None:
         trained = [r for r in self.results.values() if r.status == "trained"]
+        fixed = [r for r in trained if not getattr(self.registry[r.algorithm], "tunable", True)]
+        for result in fixed:  # a fixed recipe (e.g. fine-tuning): repeating it would only cost time
+            self.on_event(f"{self.registry[result.algorithm].label}: fixed recipe, not tuned")
+        trained = [r for r in trained if r not in fixed]
         survivors = sorted(trained, key=lambda r: r.best, reverse=True)[:TOP_K]
         for dropped in sorted(trained, key=lambda r: r.best, reverse=True)[TOP_K:]:
-            self.on_event(f"{ALGORITHMS[dropped.algorithm].label}: kept at baseline (not in the top {TOP_K})")
+            self.on_event(f"{self.registry[dropped.algorithm].label}: kept at baseline (not in the top {TOP_K})")
         studies = {r.algorithm: optuna.create_study(
             direction="maximize", sampler=optuna.samplers.TPESampler(seed=self.data.seed),
             pruner=optuna.pruners.MedianPruner(n_startup_trials=3)) for r in survivors}
@@ -172,7 +182,7 @@ class Trainer:
                 break
             round_no += 1
             share = remaining * (0.5 if len(survivors) > 1 else 1.0) / len(survivors)
-            names = ", ".join(ALGORITHMS[r.algorithm].label for r in survivors)
+            names = ", ".join(self.registry[r.algorithm].label for r in survivors)
             self.on_event(f"Tuning round {round_no}: {names} ({share:.0f}s each)")
             for result in survivors:
                 self._optimize(studies[result.algorithm], result, share)
@@ -181,11 +191,11 @@ class Trainer:
             survivors.sort(key=lambda r: r.best, reverse=True)
             keep = math.ceil(len(survivors) / 2)
             for dropped in survivors[keep:]:
-                self.on_event(f"{ALGORITHMS[dropped.algorithm].label} stops tuning (weaker after round {round_no})")
+                self.on_event(f"{self.registry[dropped.algorithm].label} stops tuning (weaker after round {round_no})")
             survivors = survivors[:keep]
 
     def _optimize(self, study: optuna.Study, result: Result, seconds: float) -> None:
-        algo = ALGORITHMS[result.algorithm]
+        algo = self.registry[result.algorithm]
 
         def objective(trial: optuna.Trial) -> float:
             params = algo.space(trial, self.problem)

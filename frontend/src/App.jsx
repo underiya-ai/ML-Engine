@@ -131,6 +131,22 @@ function Layout() {
     }
   };
 
+  // Phase 7c: may masked text samples go to the AI provider? Off by default; admins decide per workspace.
+  const workspace = workspaces.find((w) => w.id === workspaceId);
+  const toggleSharing = async () => {
+    const on = !workspace.llm_data_sharing;
+    const question = on
+      ? "Allow AI data sharing in this workspace?\n\nText agents may send masked samples of your text (emails, phones, links and, where possible, names replaced) to the AI provider, to suggest labels, name topics and write summaries.\n\nKeep it off for confidential data: the agents then see only column facts, never your rows."
+      : "Turn AI data sharing off? From now on no text rows are sent to the AI provider.";
+    if (!window.confirm(question)) return;
+    try {
+      await api.updateWorkspace(workspace.id, { llm_data_sharing: on });
+      await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+    } catch (e) {
+      window.alert(e.message);
+    }
+  };
+
   return (
     <div className="grid min-h-screen grid-cols-1 lg:grid-cols-[272px_1fr]">
       <aside className="sidebar">
@@ -169,6 +185,18 @@ function Layout() {
                 </option>
               ))}
             </select>
+            {workspace && (
+              <span className="flex items-center justify-between gap-2 text-xs font-normal">
+                <span title="Whether text agents may send masked text samples to the AI provider">
+                  AI data sharing: <strong>{workspace.llm_data_sharing ? "on" : "off"}</strong>
+                </span>
+                {canManageWorkspaces && (
+                  <button type="button" className="link text-xs" onClick={toggleSharing}>
+                    {workspace.llm_data_sharing ? "Turn off" : "Turn on"}
+                  </button>
+                )}
+              </span>
+            )}
           </label>
 
           <label className="field">

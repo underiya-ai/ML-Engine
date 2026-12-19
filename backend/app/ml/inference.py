@@ -23,7 +23,7 @@ from app.ml import features as feature_ops
 
 
 TRACKED_LIBRARIES = ("scikit-learn", "numpy", "pandas", "xgboost", "lightgbm", "catboost", "joblib", "pyod",
-                     "statsmodels", "prophet")
+                     "statsmodels", "prophet", "torch", "sentence-transformers", "transformers", "spacy")
 MAX_CATEGORIES_SHOWN = 20
 MAX_BAD_VALUES_SHOWN = 5
 
@@ -170,6 +170,11 @@ def prepare_frame(bundle: dict, frame: pd.DataFrame) -> tuple[pd.DataFrame, list
 
 
 def predict(bundle: dict, frame: pd.DataFrame) -> dict:
+    text = bundle.get("text")
+    if text:
+        from app.ml.nlp.bundle import require_models  # torch / spaCy only for text models
+
+        require_models(bundle)
     X, ignored = prepare_frame(bundle, frame)
     pipe, problem = bundle["pipeline"], bundle["problem_type"]
     if problem == "anomaly_detection":
@@ -183,6 +188,10 @@ def predict(bundle: dict, frame: pd.DataFrame) -> dict:
                              code="not_supported")
         labels = pipe.predict(X)
         predictions = [{"cluster": int(v)} for v in labels]
+        names = {t["topic"]: t["name"] for t in (text or {}).get("topics") or []}
+        for row in predictions:
+            if row["cluster"] in names:
+                row["topic"] = names[row["cluster"]]
     elif problem == "classification":
         classes = bundle["classes"]
         codes = pipe.predict(X)
@@ -193,6 +202,20 @@ def predict(bundle: dict, frame: pd.DataFrame) -> dict:
             if proba is not None:
                 row["probabilities"] = {str(c): round(float(p), 6) for c, p in zip(classes, proba[i])}
             predictions.append(row)
+        _add_top_words(bundle, pipe, X, codes, classes, predictions)
     else:
-        predictions = [{"prediction": float(v)} for v in pipe.predict(X)]
+        values = pipe.predict(X)
+        predictions = [{"prediction": float(v)} for v in values]
+        _add_top_words(bundle, pipe, X, values, None, predictions)
     return {"predictions": predictions, "ignored_columns": ignored}
+
+
+def _add_top_words(bundle: dict, pipe, X, codes, classes, predictions: list[dict]) -> None:
+    """Text models that can explain themselves: the words that pushed each prediction."""
+    if not (bundle.get("text") or {}).get("explainable"):
+        return
+    from app.ml.nlp.explain import contributions
+
+    words = contributions(pipe, X, codes, classes)
+    for row, top in zip(predictions, words or []):
+        row["top_words"] = top

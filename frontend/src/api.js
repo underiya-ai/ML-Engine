@@ -114,6 +114,7 @@ export const api = {
   // tenancy
   workspaces: () => request("/workspaces?limit=200"),
   createWorkspace: (name) => request("/workspaces", json("POST", { name })),
+  updateWorkspace: (id, changes) => request(`/workspaces/${id}`, json("PATCH", changes)),
 
   // datasets
   listDatasets: () => request("/datasets?limit=200"),

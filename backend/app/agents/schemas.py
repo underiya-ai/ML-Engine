@@ -279,3 +279,72 @@ class AnomalyPrepPlan(BaseModel):
     scaling: Literal["robust", "standard"] = "robust"
     log_columns: list[str] = Field(default_factory=list)
     reason: str = ""
+
+
+# --- NLP (Phase 7c) ---------------------------------------------------------------------
+
+class TextColumn(BaseModel):
+    name: str
+    avg_chars: float = 0
+    median_words: float = 0
+    missing: int = 0
+    duplicates: int = 0
+    duplicate_share: float = 0
+
+
+class TextTargetCandidate(BaseModel):
+    column: str
+    kind: Literal["classification", "regression"]
+    classes: int | None = None
+    reason: str = ""
+
+
+class NlpProfile(BaseModel):
+    """Rules only: the text columns, possible targets, extra columns and a language guess."""
+    text_columns: list[TextColumn]
+    targets: list[TextTargetCandidate] = Field(default_factory=list)
+    extra_columns: list[str] = Field(default_factory=list)
+    excluded: dict[str, str] = Field(default_factory=dict)
+    language: str = "en"
+    rows: int = 0
+
+
+class NlpProblem(BaseModel):
+    task: Literal["classification", "regression", "topics", "llm_labeling"]
+    text_columns: list[str]
+    target_column: str | None = None
+    class_names: list[str] = Field(default_factory=list)
+    extra_features: list[str] = Field(default_factory=list)
+    embed_model: Literal["minilm_en", "minilm_multi"] = "minilm_en"
+    reason: str = ""
+
+
+class NlpPrepPlan(BaseModel):
+    strip_html: bool = True
+    mask_urls: bool = True
+    mask_emails: bool = True
+    mask_phones: bool = True
+    mask_names: bool = True
+    drop_duplicates: bool = True
+    min_chars: int = Field(default=3, ge=0, le=200)
+    reason: str = ""
+
+
+class LabelSuggestion(BaseModel):
+    row: int
+    label: str
+
+
+class LabelSuggestions(BaseModel):
+    labels: list[LabelSuggestion] = Field(default_factory=list)
+    reason: str = ""
+
+
+class TopicName(BaseModel):
+    topic: int
+    name: str = Field(max_length=60)
+
+
+class TopicNames(BaseModel):
+    names: list[TopicName] = Field(default_factory=list)
+    summaries: dict[str, str] = Field(default_factory=dict)  # topic id -> AI summary (only with data sharing)

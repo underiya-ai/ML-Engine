@@ -66,6 +66,12 @@ class Settings(BaseSettings):
     predict_file_max_mb: int = 50
     model_cache_size: int = 8
 
+    # NLP (Phase 7c). Pretrained models live in plain folders here (no Hugging Face cache);
+    # fill it once with `python -m scripts.download_models`. None = storage_root / "model_cache".
+    nlp_model_dir: Path | None = None
+    nlp_embed_max_rows: int = 50_000    # above this, embedding models are left out by the rules
+    nlp_setfit_max_rows: int = 20_000   # above this, the fine-tuned model is left out by the rules
+
     # HTTP
     frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     rate_limit_enabled: bool = True

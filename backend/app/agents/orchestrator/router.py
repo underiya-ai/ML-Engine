@@ -21,7 +21,7 @@ from app.agents.tabular.context import load_profile
 from app.services.tabular_io import read_table
 
 
-SUPPORTED = {"tabular", "time_series", "anomaly"}
+SUPPORTED = {"tabular", "time_series", "anomaly", "text"}
 ANOMALY_NAME = re.compile(r"(fraud|anomal|outlier|attack|fault|intrusion|defect)", re.IGNORECASE)
 RARE_SHARE = 0.05
 TIME_SERIES_MIN_SCORE = 0.75
@@ -29,6 +29,7 @@ SAMPLE_ROWS = 20_000
 MIN_SERIES_POINTS = 20
 REGULAR_SHARE = 0.8
 TEXT_MIN_AVG_LENGTH = 50
+TEXT_MAX_OTHER_COLUMNS = 10  # above this, text is one feature among many: tabular
 IMAGE_PATTERN = re.compile(r"(?:\.(?:jpe?g|png|bmp|gif|tiff?|webp)$)|(?:^data:image/)", re.IGNORECASE)
 EDGE_PAIRS = [("source", "target"), ("from", "to"), ("src", "dst"), ("node1", "node2"), ("u", "v")]
 
@@ -62,6 +63,10 @@ def time_series_signal(series: pd.Series) -> tuple[float, str] | None:
     repeats = len(values) / len(unique)
     note = f" with {repeats:.1f} rows per timestamp (several series?)" if repeats > 1.5 else ""
     return score, f"'{series.name}' is a {frequency_name(step)} timeline ({regular:.0%} regular steps{note})"
+
+
+def _other_columns(kinds: dict[str, str]) -> int:
+    return sum(1 for k in kinds.values() if k in ("numeric", "categorical", "boolean"))
 
 
 def detect(state) -> dict:
@@ -120,6 +125,8 @@ def detect(state) -> dict:
         modality, reason = "image", "the data is a list of images"
     elif scores["time_series"] >= TIME_SERIES_MIN_SCORE and any(k == "numeric" for k in kinds.values()):
         modality, reason = "time_series", "a regular timeline with a numeric value to forecast"
+    elif scores["text"] >= 0.7 and _other_columns(kinds) <= TEXT_MAX_OTHER_COLUMNS:
+        modality, reason = "text", "free text is the main content of the data"
     elif scores["tabular"] > 0:
         modality, reason = "tabular", "the data can be handled as a table"
     else:

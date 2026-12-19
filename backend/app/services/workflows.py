@@ -51,6 +51,9 @@ ARTIFACTS = {
     "scaled": "scaled_file_path",
     "ts_cleaned": "ts_cleaned_file_path",
     "anomaly_scored": "anomaly_scored_file_path",
+    "text_prepared": "text_prepared_file_path",
+    "text_labeled": "text_labeled_file_path",
+    "text_topics": "text_topics_file_path",
 }
 LEGACY = "tabular_prep"
 APPROVAL_TTL = timedelta(days=7)

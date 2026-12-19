@@ -9,7 +9,7 @@ from app.core.errors import BadRequest, Conflict, NotFound
 from app.models import Project, Workspace
 from app.repositories.tenant import ProjectRepository, TenantContext, WorkspaceRepository
 from app.schemas.common import Page
-from app.schemas.tenancy import ProjectIn, ProjectOut, WorkspaceIn, WorkspaceOut
+from app.schemas.tenancy import ProjectIn, ProjectOut, WorkspaceIn, WorkspaceOut, WorkspaceUpdate
 from app.services import audit
 
 
@@ -52,11 +52,19 @@ def _workspace(db, ctx, workspace_id) -> Workspace:
 
 
 @router.patch("/workspaces/{workspace_id}", response_model=WorkspaceOut)
-def rename_workspace(workspace_id: uuid.UUID, body: WorkspaceIn, request: Request, ctx: WsWriter, db: DbSession):
+def update_workspace(workspace_id: uuid.UUID, body: WorkspaceUpdate, request: Request, ctx: WsWriter,
+                     db: DbSession):
+    """Rename, and / or allow or stop sending data samples to the LLM provider (admins only)."""
     ws = _workspace(db, ctx, workspace_id)
-    ws.name = body.name.strip()
-    audit.record(db, "workspace.rename", user_id=ctx.user.id, organization_id=ctx.organization_id,
-                 resource_type="workspace", resource_id=ws.id, ip=client_ip(request))
+    if body.name is not None and body.name.strip() != ws.name:
+        ws.name = body.name.strip()
+        audit.record(db, "workspace.rename", user_id=ctx.user.id, organization_id=ctx.organization_id,
+                     resource_type="workspace", resource_id=ws.id, ip=client_ip(request))
+    if body.llm_data_sharing is not None and body.llm_data_sharing != ws.llm_data_sharing:
+        ws.llm_data_sharing = body.llm_data_sharing
+        audit.record(db, "workspace.llm_data_sharing", user_id=ctx.user.id, organization_id=ctx.organization_id,
+                     resource_type="workspace", resource_id=ws.id, ip=client_ip(request),
+                     details={"enabled": body.llm_data_sharing})
     _commit_unique(db, "A workspace with this name already exists")
     return ws
 

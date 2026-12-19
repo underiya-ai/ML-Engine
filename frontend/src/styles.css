@@ -164,6 +164,19 @@
   .step-running { @apply border-brand-500; }
   .step-running .step-dot { @apply animate-pulse bg-brand-50 text-brand-600; }
   .approval-card { @apply border-brand-500; }
+  /* Phase 7c: text (NLP) approvals */
+  .choice-grid { @apply grid gap-2 sm:grid-cols-2 lg:grid-cols-4; }
+  .choice { @apply flex cursor-pointer flex-col gap-1 rounded-xl border border-line bg-white px-3 py-2.5 text-sm; }
+  .choice input { @apply sr-only; }
+  .choice-on { @apply border-brand-500 bg-brand-50; }
+  .topic-scan { @apply flex h-28 items-end gap-1.5 rounded-xl border border-line bg-white px-3 pt-3 pb-1; }
+  .topic-scan-bar { @apply flex h-full flex-1 cursor-pointer flex-col items-center justify-end gap-1 border-0 bg-transparent p-0; }
+  .topic-scan-bar .bar { @apply w-full max-w-8 rounded-t bg-brand-100; }
+  .topic-scan-bar.on .bar { @apply bg-brand-500; }
+  .topic-scan-bar .label { @apply text-[11px] text-ink-2; }
+  .topic-scan-bar.on .label { @apply font-semibold text-brand-600; }
+  .topic-card { @apply rounded-xl border border-line bg-white p-3; }
+  .topic-name { @apply flex-1 rounded-md border border-line px-2 py-1 text-sm font-semibold; }
   .row-disabled td { @apply text-slate-400 line-through; }
   .row-disabled td:first-child { @apply no-underline; }
   .nav-count { @apply rounded-full bg-sun px-1.5 text-[11px] font-semibold text-slate-900; }

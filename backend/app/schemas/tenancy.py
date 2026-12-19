@@ -36,10 +36,16 @@ class WorkspaceIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
 
+class WorkspaceUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    llm_data_sharing: bool | None = None
+
+
 class WorkspaceOut(ORMModel):
     id: uuid.UUID
     organization_id: uuid.UUID
     name: str
+    llm_data_sharing: bool = False
     created_at: datetime
 
 

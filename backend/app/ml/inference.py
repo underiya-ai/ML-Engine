@@ -23,7 +23,7 @@ from app.ml import features as feature_ops
 
 
 TRACKED_LIBRARIES = ("scikit-learn", "numpy", "pandas", "xgboost", "lightgbm", "catboost", "joblib", "pyod",
-                     "statsmodels", "prophet", "torch", "sentence-transformers", "transformers", "spacy")
+                     "statsmodels", "prophet", "torch", "networkx", "scipy", "sentence-transformers", "transformers", "spacy")
 MAX_CATEGORIES_SHOWN = 20
 MAX_BAD_VALUES_SHOWN = 5
 
@@ -170,6 +170,10 @@ def prepare_frame(bundle: dict, frame: pd.DataFrame) -> tuple[pd.DataFrame, list
 
 
 def predict(bundle: dict, frame: pd.DataFrame) -> dict:
+    if str(bundle.get("problem_type", "")).startswith("graph_"):
+        from app.ml.graph.bundle import predict as graph_predict  # graph models know only their own nodes
+
+        return graph_predict(bundle, frame)
     text = bundle.get("text")
     if text:
         from app.ml.nlp.bundle import require_models  # torch / spaCy only for text models

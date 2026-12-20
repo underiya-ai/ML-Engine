@@ -35,12 +35,15 @@ def _workflow(db, ctx, workflow_id: uuid.UUID):
 def start_workflow(body: StartWorkflowRequest, request: Request, ctx: Writer, db: DbSession):
     """
     Orchestrator: modality router → Tabular Lead Agent (profiler, quality, column roles,
-    problem identification), then pauses for review. version None -> latest.
+    problem identification), then pauses for review. version None -> the latest version that
+    can start a run (graph result tables are skipped).
     """
     dataset = DatasetRepository(db, ctx).get_in_workspace(body.dataset_id)
     if dataset is None:
         raise NotFound("Dataset")
     version = dataset_service.get_version(db, ctx, dataset, body.version)
+    if body.version is None:
+        version = workflow_service.start_version(db, version)
     workflow = workflow_service.start(db, ctx, dataset, version, client_ip(request),
                                       target_column=body.target_column, modality=body.modality)
     return workflow_service.snapshot(db, workflow)

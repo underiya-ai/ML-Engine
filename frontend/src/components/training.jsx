@@ -6,6 +6,7 @@ import { api } from "../api";
 import { Badge, BulletList, Card, DataTable, Empty, Stat, fmt } from "./ui";
 import { ForecastChart, HBars, ScoreHistogram } from "./charts";
 import { TextFindings } from "./textFindings";
+import { GraphFindings } from "./graphFindings";
 
 // Phase 5: the training approval (the user picks the models), the live training panel and the results.
 // Every number shown here comes from the server (model_candidates / workflow events); nothing is estimated in the UI.
@@ -423,6 +424,7 @@ export function TrainingResults({ run }) {
   const anomaly = problem === "anomaly_detection";
 
   if (report.training?.skipped) return <div className="info-box">ℹ Training skipped: {report.training.skipped}</div>;
+  if (evaluation.graph?.task === "insights") return <GraphFindings graph={evaluation.graph} />;
   if (!rows.length) return <Empty>No model has been trained in this run yet.</Empty>;
 
   return (
@@ -487,6 +489,7 @@ export function TrainingResults({ run }) {
 
       {anomaly && evaluation.anomaly && <AnomalyFindings result={evaluation.anomaly} labelled={evaluation.labelled} />}
       {evaluation.text && <TextFindings text={evaluation.text} />}
+      {evaluation.graph && <GraphFindings graph={evaluation.graph} />}
 
       <Card
         title="Models"
@@ -497,7 +500,11 @@ export function TrainingResults({ run }) {
               ? (evaluation.labelled ?? !!run.review?.label_column)
                 ? "Scores use your label on 3 folds of 70% of the rows (the models never see it); the holdout column is the other 30%, never used for tuning."
                 : "No label, so there is no accuracy. Stability: do the scores agree when a model learns from different samples? Agreement: does it rank rows like the other models?"
-              : problem === "clustering"
+              : problem === "graph_link_prediction"
+                ? "Validation scores: real links hidden from the graph vs pairs never linked (same pairs for every model). The test column uses other hidden links, never used for choosing."
+                : problem?.startsWith("graph_node")
+                  ? "Scores from the training nodes (feature models: 3-fold CV; neural networks: 20% of training nodes). The holdout column is 20% of the labelled nodes, never used for tuning."
+                  : problem === "clustering"
                 ? "Groups have no right answer to test against, so there is no test split: the silhouette (how clearly the groups separate, -1 to 1) is measured on all rows."
                 : "CV scores come from the training split; the holdout column is the 20% test split, never used for tuning."
         }
@@ -535,8 +542,21 @@ export function TrainingResults({ run }) {
           title={`What drives the best model (${best?.label})`}
           subtitle={`Permutation importance on the holdout set: how much ${evaluation.metric} drops when a column is shuffled.`}
         >
+          {(() => {
+            const zero = evaluation.importance.filter((d) => !(d.importance > 0));
+            return zero.length > 0 ? (
+              <p className="muted m-0 mb-2 text-xs">
+                {zero.length === evaluation.importance.length
+                  ? "Shuffling any single column did not change the score: the model relies on several columns together."
+                  : `${zero.length} other column(s) had no measurable effect and are not shown: ${zero
+                      .slice(0, 8)
+                      .map((d) => d.feature)
+                      .join(", ")}${zero.length > 8 ? ", ..." : ""}.`}
+              </p>
+            ) : null;
+          })()}
           <HBars
-            data={evaluation.importance}
+            data={evaluation.importance.filter((d) => d.importance > 0)}
             labelKey="feature"
             valueKey="importance"
             render={(d) => (

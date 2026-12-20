@@ -9,8 +9,11 @@ otherwise tabular runs whenever the data can be handled as a table. Other detect
 are reported as suggestions, and the user can override the choice when starting a run.
 Anomaly detection (Phase 7b) is never chosen automatically: a table of transactions looks the
 same whether the user wants predictions or unusual rows, so it is only a suggestion (a rare
-yes/no column such as is_fraud) and the user picks the goal. Image
-datasets stop with status "unsupported" until the Computer Vision agent exists.
+yes/no column such as is_fraud) and the user picks the goal. An edge list (two columns that
+name the ends of a relationship, e.g. sender_id / receiver_id, whose values mostly come from one
+set of ids) goes to the Graph agent (Phase 7d); similar names with unrelated values (cities in
+from / to) are only a suggestion. Image datasets stop with status "unsupported" until the
+Computer Vision agent exists.
 """
 
 import re
@@ -21,7 +24,7 @@ from app.agents.tabular.context import load_profile
 from app.services.tabular_io import read_table
 
 
-SUPPORTED = {"tabular", "time_series", "anomaly", "text"}
+SUPPORTED = {"tabular", "time_series", "anomaly", "text", "graph"}
 ANOMALY_NAME = re.compile(r"(fraud|anomal|outlier|attack|fault|intrusion|defect)", re.IGNORECASE)
 RARE_SHARE = 0.05
 TIME_SERIES_MIN_SCORE = 0.75
@@ -31,7 +34,19 @@ REGULAR_SHARE = 0.8
 TEXT_MIN_AVG_LENGTH = 50
 TEXT_MAX_OTHER_COLUMNS = 10  # above this, text is one feature among many: tabular
 IMAGE_PATTERN = re.compile(r"(?:\.(?:jpe?g|png|bmp|gif|tiff?|webp)$)|(?:^data:image/)", re.IGNORECASE)
-EDGE_PAIRS = [("source", "target"), ("from", "to"), ("src", "dst"), ("node1", "node2"), ("u", "v")]
+EDGE_PAIRS = [("source", "target"), ("from", "to"), ("src", "dst"), ("node1", "node2"), ("u", "v"),
+              ("sender", "receiver"), ("follower", "followee"), ("user", "friend"), ("citing", "cited"),
+              ("head", "tail"), ("node_a", "node_b"), ("parent", "child"), ("caller", "callee"),
+              ("payer", "payee"), ("origin", "destination")]
+EDGE_ID_SUFFIX = re.compile(r"(_?id|_?node|_?key)$", re.IGNORECASE)
+GRAPH_MIN_OVERLAP = 0.3       # share of the smaller id set that also appears on the other side
+GRAPH_UNNAMED_OVERLAP = 0.5   # two unnamed id columns: only a suggestion
+GRAPH_MAX_UNNAMED_COLUMNS = 8
+# Same stem, paired ending (member_a / member_b, person1 / person2): only a suggestion, never routed
+EDGE_SUFFIX_PAIRS = [("_a", "_b"), ("_1", "_2"), ("1", "2"), ("_from", "_to"), ("_src", "_dst"),
+                     ("_source", "_target"), ("_left", "_right")]
+GRAPH_MIN_PAIRED_LEVELS = 10   # rating_1 / rating_2 (1..5) share every value but are not node ids
+EDGE_END_KINDS = ("identifier", "categorical", "numeric")  # dates / free text are never the end of an edge
 
 FREQUENCIES = [
     (pd.Timedelta(seconds=1), "secondly"), (pd.Timedelta(minutes=1), "minutely"), (pd.Timedelta(hours=1), "hourly"),
@@ -63,6 +78,71 @@ def time_series_signal(series: pd.Series) -> tuple[float, str] | None:
     repeats = len(values) / len(unique)
     note = f" with {repeats:.1f} rows per timestamp (several series?)" if repeats > 1.5 else ""
     return score, f"'{series.name}' is a {frequency_name(step)} timeline ({regular:.0%} regular steps{note})"
+
+
+def _base_name(name: str) -> str:
+    return EDGE_ID_SUFFIX.sub("", name.strip().lower()) or name.strip().lower()
+
+
+def id_overlap(a: pd.Series, b: pd.Series) -> float:
+    """Share of the smaller set of values that also appears in the other column (1 = same ids)."""
+    left, right = set(a.dropna().astype(str)), set(b.dropna().astype(str))
+    if not left or not right:
+        return 0.0
+    return len(left & right) / min(len(left), len(right))
+
+
+def edge_columns(columns) -> list[tuple[str, str]]:
+    """Column pairs whose names say "two ends of a relationship" (sender_id / receiver_id, from / to, ...)."""
+    by_base = {}
+    for name in columns:
+        by_base.setdefault(_base_name(str(name)), str(name))
+        by_base.setdefault(str(name).strip().lower(), str(name))
+    return [(by_base[a], by_base[b]) for a, b in EDGE_PAIRS if a in by_base and b in by_base]
+
+
+def paired_columns(columns) -> list[tuple[str, str]]:
+    """Column pairs with one stem and paired endings (member_a / member_b)."""
+    names = {str(c).strip().lower(): str(c) for c in columns}
+    found = []
+    for low, original in names.items():
+        for left, right in EDGE_SUFFIX_PAIRS:
+            if low.endswith(left) and len(low) > len(left):
+                other = low[: -len(left)] + right
+                if other in names:
+                    found.append((original, names[other]))
+    return found
+
+
+def _id_like(values: pd.Series) -> bool:
+    present = values.dropna()
+    if pd.api.types.is_float_dtype(present) and not (present == present.round()).all():
+        return False  # measures (prices, scores) are not node ids
+    return present.nunique() > GRAPH_MIN_PAIRED_LEVELS
+
+
+def graph_signal(sample: pd.DataFrame, kinds: dict[str, str]) -> tuple[float, str | None]:
+    """(score, evidence). Named pair + shared ids = 0.9 (routed); named pair without shared ids = 0.4
+    (from / to cities); two unnamed id columns with shared ids = 0.7 (suggestion)."""
+    usable = [c for c, k in kinds.items() if c in sample.columns and k in EDGE_END_KINDS]
+    for a, b in edge_columns(usable):
+        share = id_overlap(sample[a], sample[b])
+        if share >= GRAPH_MIN_OVERLAP:
+            return 0.9, f"'{a}' and '{b}' form an edge list ({share:.0%} of ids appear on both sides)"
+        return 0.4, (f"'{a}' and '{b}' are named like an edge list, but only {share:.0%} of their values "
+                     "appear on both sides (probably not one set of nodes)")
+    for a, b in paired_columns(usable):
+        share = id_overlap(sample[a], sample[b])
+        if share >= GRAPH_UNNAMED_OVERLAP and _id_like(sample[a]) and _id_like(sample[b]):
+            return 0.7, f"'{a}' and '{b}' share {share:.0%} of their values: maybe an edge list"
+    ids = [c for c, k in kinds.items() if k in ("identifier", "categorical") and c in sample.columns]
+    ids = ids[:GRAPH_MAX_UNNAMED_COLUMNS]
+    for i, a in enumerate(ids):
+        for b in ids[i + 1:]:
+            share = id_overlap(sample[a], sample[b])
+            if share >= GRAPH_UNNAMED_OVERLAP and sample[a].nunique() > 10:
+                return 0.7, f"'{a}' and '{b}' share {share:.0%} of their values: maybe an edge list"
+    return 0.0, None
 
 
 def _other_columns(kinds: dict[str, str]) -> int:
@@ -113,16 +193,17 @@ def detect(state) -> dict:
                 evidence["anomaly"].append(f"'{name}' marks rare cases ({counts.iloc[-1]:.1%} '{counts.index[-1]}'): "
                                            "you may want to find unusual rows")
 
-    lower = {n.lower(): n for n in kinds}
-    for a, b in EDGE_PAIRS:
-        if a in lower and b in lower:
-            scores["graph"] = 0.7
-            evidence["graph"].append(f"'{lower[a]}' and '{lower[b]}' look like an edge list")
+    graph_score, graph_note = graph_signal(sample, kinds)
+    if graph_note:
+        scores["graph"] = graph_score
+        evidence["graph"].append(graph_note)
 
     if state.modality_override:
         modality, reason = state.modality_override, "chosen by the user"
     elif scores["image"] >= 0.9:
         modality, reason = "image", "the data is a list of images"
+    elif scores["graph"] >= 0.85:
+        modality, reason = "graph", "an edge list: each row links two nodes"
     elif scores["time_series"] >= TIME_SERIES_MIN_SCORE and any(k == "numeric" for k in kinds.values()):
         modality, reason = "time_series", "a regular timeline with a numeric value to forecast"
     elif scores["text"] >= 0.7 and _other_columns(kinds) <= TEXT_MAX_OTHER_COLUMNS:

@@ -54,7 +54,19 @@ ARTIFACTS = {
     "text_prepared": "text_prepared_file_path",
     "text_labeled": "text_labeled_file_path",
     "text_topics": "text_topics_file_path",
+    "graph_prepared": "graph_prepared_file_path",
+    "graph_nodes": "graph_nodes_file_path",
+    "graph_links": "graph_links_file_path",
 }
+# Result tables (one row per node / per suggested link), not edge lists: never the input of a new graph run
+RESULT_STAGES = {"graph_nodes", "graph_links"}
+
+
+def start_version(db: Session, version: DatasetVersion) -> DatasetVersion:
+    """The nearest version that can start a run: graph result tables are skipped (their parent is the edge list)."""
+    while version.label in RESULT_STAGES and version.parent_version_id is not None:
+        version = db.get(DatasetVersion, version.parent_version_id)
+    return version
 LEGACY = "tabular_prep"
 APPROVAL_TTL = timedelta(days=7)
 STALE_AFTER = timedelta(minutes=15)
@@ -367,6 +379,12 @@ def fail_abandoned(db: Session, workflow_ids) -> None:
 
 def start(db: Session, ctx: TenantContext, dataset: Dataset, version: DatasetVersion, ip: str | None,
           target_column: str | None = None, modality: str | None = None) -> Workflow:
+
+    if modality == "graph" and version.label in RESULT_STAGES:
+        edges = start_version(db, version)
+        raise BadRequest(f"Version {version.version} is the result of an earlier graph run (one row per "
+                         f"{'node' if version.label == 'graph_nodes' else 'suggested link'}), not an edge list. "
+                         f"Start the graph run on version {edges.version} instead.", code="result_version")
 
     target_column = (target_column or "").strip() or None
     if target_column and target_column not in versions.column_names(version):

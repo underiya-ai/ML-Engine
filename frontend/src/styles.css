@@ -177,6 +177,12 @@
   .topic-scan-bar.on .label { @apply font-semibold text-brand-600; }
   .topic-card { @apply rounded-xl border border-line bg-white p-3; }
   .topic-name { @apply flex-1 rounded-md border border-line px-2 py-1 text-sm font-semibold; }
+  .graph-frame { @apply relative overflow-hidden rounded-xl border border-line bg-white; }
+  .graph-frame svg { @apply block h-auto w-full; }
+  .graph-frame circle { @apply cursor-pointer; }
+  .graph-tip { @apply pointer-events-none absolute z-10 ml-3 -translate-y-1/2 rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs shadow-md; }
+  .graph-legend { @apply flex flex-wrap items-center gap-3 text-xs text-ink-2; }
+  .graph-legend i { @apply mr-1 inline-block h-2.5 w-2.5 rounded-full align-middle; }
   .row-disabled td { @apply text-slate-400 line-through; }
   .row-disabled td:first-child { @apply no-underline; }
   .nav-count { @apply rounded-full bg-sun px-1.5 text-[11px] font-semibold text-slate-900; }

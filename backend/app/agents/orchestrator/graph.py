@@ -5,6 +5,7 @@ START → modality_router ─┬─ tabular      → tabular_lead (subgraph)    
                          ├─ time_series  → time_series_lead (subgraph)  → final_report → END
                          ├─ anomaly      → anomaly_lead (subgraph)      → final_report → END
                          ├─ text         → nlp_lead (subgraph)          → final_report → END
+                         ├─ graph        → graph_lead (subgraph)        → final_report → END
                          └─ other / none → unsupported                  → final_report → END
 
 Phase 7 adds the other specialists as more subgraphs and more router branches.
@@ -14,6 +15,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.agents.anomaly.graph import build_anomaly_graph
 from app.agents.base import step_run
+from app.agents.graph.graph import build_graph_graph
 from app.agents.nlp.graph import build_nlp_graph
 from app.agents.orchestrator import router
 from app.agents.tabular.graph import build_tabular_graph
@@ -22,7 +24,7 @@ from app.workflows.ml_state import WorkflowState
 
 
 SPECIALISTS = {"tabular": "tabular_lead", "time_series": "time_series_lead", "anomaly": "anomaly_lead",
-               "text": "nlp_lead"}
+               "text": "nlp_lead", "graph": "graph_lead"}
 
 
 def modality_router(state: WorkflowState) -> dict:
@@ -92,6 +94,7 @@ def build_ml_graph(checkpointer):
     graph.add_node("time_series_lead", build_time_series_graph())
     graph.add_node("anomaly_lead", build_anomaly_graph())
     graph.add_node("nlp_lead", build_nlp_graph())
+    graph.add_node("graph_lead", build_graph_graph())
     graph.add_node("unsupported", unsupported)
     graph.add_node("final_report", final_report)
 

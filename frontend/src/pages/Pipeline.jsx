@@ -66,18 +66,30 @@ const NLP_STEPS = [
   { id: "recommend", label: "Results", agents: ["recommendation", "final_report"], note: "Best model and why" },
 ];
 
+// Phase 7d: the Graph Lead Agent's steps (an edge list: each row links two nodes)
+const GRAPH_STEPS = [
+  { id: "analyse", label: "Read the links", agents: ["modality_router", "graph_profiler", "graph_problem"], note: "Edge columns and node table" },
+  { id: "review", label: "Your review", agents: ["approve_graph_review"], note: "Predict nodes, links or find groups" },
+  { id: "prep", label: "Clean the graph", agents: ["graph_preparation", "approve_graph_prep", "graph_prep_executor"], note: "Loops, repeats, lonely nodes" },
+  { id: "select", label: "Models / groups", agents: ["graph_model_selection", "approve_graph_training", "graph_insights", "graph_community_namer", "approve_graph_communities"], note: "You pick models or the grouping" },
+  { id: "train", label: "Training", agents: ["graph_training", "graph_evaluation", "graph_insight_output"], note: "Tested on hidden nodes / links" },
+  { id: "recommend", label: "Results", agents: ["recommendation", "final_report"], note: "Best model and the graph" },
+];
+
 const MODALITIES = [
   { id: "", label: "Auto-detect" },
   { id: "tabular", label: "Table (predict a column)" },
   { id: "time_series", label: "Time series (forecast)" },
   { id: "anomaly", label: "Find unusual rows (anomalies)" },
   { id: "text", label: "Text (reviews, tickets, emails)" },
+  { id: "graph", label: "Graph (links between things)" },
 ];
 
 const modalityOf = (run) => run?.modality || run?.routing?.modality;
 const isTimeSeries = (run) => modalityOf(run) === "time_series";
 const isAnomaly = (run) => modalityOf(run) === "anomaly";
 const isText = (run) => modalityOf(run) === "text";
+const isGraph = (run) => modalityOf(run) === "graph";
 
 const ACTIVE = ["queued", "running"];
 
@@ -110,9 +122,23 @@ function mlStepIndex(run, steps) {
   return steps[last].agents.every((a) => finished.has(a)) ? last + 1 : last;
 }
 
+// Result tables of a graph run (one row per node / per suggested link) are not edge lists
+const RESULT_STAGES = ["graph_nodes", "graph_links"];
+
+// Following "latest": a new run starts on the nearest version that is an input, not a graph result
+function inputVersion(versions, current, followsLatest) {
+  let found = current;
+  while (followsLatest && found && RESULT_STAGES.includes(found.label) && found.parent_version_id) {
+    found = versions.find((v) => v.id === found.parent_version_id);
+  }
+  return found || current;
+}
+
 export default function Pipeline() {
   const { selected } = useDatasets();
-  const { number: version, current: versionInfo } = useVersions(selected);
+  const picked = useVersions(selected);
+  const versionInfo = inputVersion(picked.versions, picked.current, picked.followsLatest);
+  const version = versionInfo?.version ?? picked.number;
   const queryClient = useQueryClient();
   const canRun = useCan("workflow:write");
   const canApprove = useCan("workflow:approve");
@@ -182,7 +208,7 @@ export default function Pipeline() {
   const data = run.data;
   const legacy = data?.type === "tabular_prep";
   const busy = start.isPending || decide.isPending || retry.isPending || cancel.isPending;
-  const steps = legacy ? LEGACY_STEPS : isTimeSeries(data) ? TS_STEPS : isAnomaly(data) ? AD_STEPS : isText(data) ? NLP_STEPS : ML_STEPS;
+  const steps = legacy ? LEGACY_STEPS : isTimeSeries(data) ? TS_STEPS : isAnomaly(data) ? AD_STEPS : isText(data) ? NLP_STEPS : isGraph(data) ? GRAPH_STEPS : ML_STEPS;
   const index = data ? (legacy ? legacyStepIndex(data) : mlStepIndex(data, steps)) : -1;
   const current = busy ? (start.isPending ? 0 : index) : index;
   const working = busy || ACTIVE.includes(data?.status);
@@ -192,7 +218,7 @@ export default function Pipeline() {
     <>
       <PageHeader
         title="ML Pipeline"
-        subtitle={`Build a model from ${selected.name}. AI agents propose each step; you approve before anything happens. Data with dates becomes a forecast, free text (reviews, tickets) goes to the text agent, and "Find unusual rows" spots anomalies. The original file never changes.`}
+        subtitle={`Build a model from ${selected.name}. AI agents propose each step; you approve before anything happens. Data with dates becomes a forecast, free text (reviews, tickets) goes to the text agent, links between things (who pays whom) go to the graph agent, and "Find unusual rows" spots anomalies. The original file never changes.`}
         actions={
           canRun && (
             <div className="flex flex-wrap items-end gap-2.5">
@@ -206,7 +232,7 @@ export default function Pipeline() {
                   ))}
                 </select>
               </label>
-              <label className="field inline">
+              {modality !== "graph" && <label className="field inline">
                 <span>{modality === "time_series" ? "Value to forecast (optional)" : modality === "anomaly" ? "Known-anomaly label (optional)" : modality === "text" ? "Label column (optional)" : "Target column (optional)"}</span>
                 <select value={target} onChange={(e) => setTarget(e.target.value)} disabled={busy}>
                   <option value="">Auto-detect (agent proposes)</option>
@@ -216,7 +242,7 @@ export default function Pipeline() {
                     </option>
                   ))}
                 </select>
-              </label>
+              </label>}
               <button className="button" disabled={working || !version} onClick={() => start.mutate()}>
                 {data ? `Start new run on v${version}` : `Start pipeline on v${version}`}
               </button>
@@ -333,7 +359,7 @@ function MLRun({ run, canApprove, onDecide, decideError, canStop, onStop, stoppi
   const report = run.report;
   const active = ACTIVE.includes(run.status);
   const trainingStarted = !!(run.agents?.training || run.agents?.evaluation || report?.training ||
-    run.agent_runs?.some((r) => r.agent === "ts_training" || r.agent === "anomaly_training" || r.agent === "nlp_training" || r.agent === "nlp_topic_output"));
+    run.agent_runs?.some((r) => r.agent === "ts_training" || r.agent === "anomaly_training" || r.agent === "nlp_training" || r.agent === "nlp_topic_output" || r.agent === "graph_training" || r.agent === "graph_insight_output"));
   const [tab, setTab] = useState(trainingStarted ? "models" : "overview");
   // When training finishes, show its results
   useEffect(() => {
@@ -790,7 +816,7 @@ function ExecutionCard({ state }) {
   );
 }
 
-const SUGGESTION_LABEL = { text: "free text (NLP)", anomaly: "unusual rows to find (anomaly detection)", time_series: "a time series", tabular: "a table" };
+const SUGGESTION_LABEL = { graph: "links between things (graph)", text: "free text (NLP)", anomaly: "unusual rows to find (anomaly detection)", time_series: "a time series", tabular: "a table" };
 
 const ARTIFACT_LABELS = {
   anomaly_scored: "Every row with its anomaly score",
@@ -801,6 +827,9 @@ const ARTIFACT_LABELS = {
   text_prepared: "Cleaned and masked text",
   text_labeled: "Every row labelled (yours + the model's)",
   text_topics: "Every row with its topic",
+  graph_prepared: "Clean edge list (source, target, weight)",
+  graph_nodes: "Every node: importance, community, prediction",
+  graph_links: "Suggested new links for the most active nodes",
 };
 
 function Downloads({ run }) {

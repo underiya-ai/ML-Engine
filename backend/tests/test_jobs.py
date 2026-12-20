@@ -62,6 +62,13 @@ def test_api_only_queues_and_a_worker_runs_it(client, register, queued_mode):
     decided = client.post(f"/api/v1/approvals/{run['approval_id']}/decision", json={"action": "approve"},
                           headers=alice.headers()).json()["workflow"]
     assert decided["status"] == "queued"
+    # The checkpoint still holds the answered question until a worker resumes the graph: it must
+    # not be offered again (the page showed the old gate with a live "Start training" button)
+    waiting = _get(client, alice, run["id"])
+    assert waiting["interrupt"] is None and waiting["approval_id"] is None
+    again = client.post(f"/api/v1/approvals/{run['approval_id']}/decision", json={"action": "approve"},
+                        headers=alice.headers())
+    assert again.status_code in (400, 409)                       # deciding twice is refused
     worker.run_once("test-worker")
     assert _get(client, alice, run["id"])["current_step"] == "approve_cleaning"
 
@@ -165,3 +172,17 @@ def test_events_are_tenant_isolated(client, register):
     alice, bob = register(), register()
     run = _start(client, alice)
     assert client.get(f"/api/v1/workflows/{run['id']}/events", headers=bob.headers()).status_code == 404
+
+
+def test_a_dataset_with_a_running_pipeline_cannot_be_deleted(client, register, queued_mode):
+    alice = register()
+    run = _start(client, alice)
+    assert _jobs(run["id"])[0].status == "queued"
+    dataset_id = run["dataset_id"]
+    response = client.delete(f"/api/v1/datasets/{dataset_id}", headers=alice.headers())
+    assert response.status_code == 409 and "Stop it first" in response.text
+    assert client.get(f"/api/v1/datasets/{dataset_id}", headers=alice.headers()).status_code == 200
+    with get_sessionmaker()() as db:                     # finished (here: cancelled): delete works
+        db.execute(update(Job).where(Job.workflow_id == run["id"]).values(status="cancelled"))
+        db.commit()
+    assert client.delete(f"/api/v1/datasets/{dataset_id}", headers=alice.headers()).status_code == 204

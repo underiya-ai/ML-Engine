@@ -62,7 +62,7 @@ def save_node(*, algorithm: str, task: str, target: str, classes: list | None, n
         "input_schema": [{"name": "node", "kind": "text", "example": str(nodes[0]) if len(nodes) else None}],
         "graph": {"nodes": nodes.astype(str), "pred": np.asarray(pred),
                   "proba": None if proba is None else np.asarray(proba, dtype=np.float32),
-                  "known": known.where(known.notna(), None).to_numpy(dtype=object)},
+                  "known": known.astype(object).where(known.notna(), None).to_numpy(dtype=object)},
     }
     return _write(bundle, directory, algorithm)
 

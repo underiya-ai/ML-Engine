@@ -39,6 +39,7 @@ class WorkspaceIn(BaseModel):
 class WorkspaceUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     llm_data_sharing: bool | None = None
+    remote_compute: bool | None = None
 
 
 class WorkspaceOut(ORMModel):
@@ -46,6 +47,7 @@ class WorkspaceOut(ORMModel):
     organization_id: uuid.UUID
     name: str
     llm_data_sharing: bool = False
+    remote_compute: bool = False
     created_at: datetime
 
 

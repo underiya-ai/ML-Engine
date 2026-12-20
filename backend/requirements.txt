@@ -26,6 +26,11 @@ spacy>=3.8,<3.9
 joblib
 threadpoolctl
 
+# Remote GPU (Phase 7R): only ever imported in a separate subprocess (it logs in on import).
+# kaggle 2.2.5 imports `six` without declaring it.
+kaggle==2.2.5
+six>=1.16
+
 # LLM / Agents
 langchain
 langgraph

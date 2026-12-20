@@ -57,7 +57,16 @@ FREQUENCIES = [
 
 def frequency_name(step: pd.Timedelta) -> str:
     best = min(FREQUENCIES, key=lambda f: abs(f[0] - step) / f[0])
-    return best[1] if abs(best[0] - step) / best[0] <= 0.15 else f"every {step}"
+    if abs(best[0] - step) / best[0] <= 0.15:
+        return best[1]
+    return f"'every {_short(step)}'"
+
+
+def _short(step: pd.Timedelta) -> str:
+    """'1 h 25 min' instead of '0 days 01:25:00'."""
+    seconds = int(step.total_seconds())
+    parts = [(seconds // 86400, "d"), (seconds % 86400 // 3600, "h"), (seconds % 3600 // 60, "min"), (seconds % 60, "s")]
+    return " ".join(f"{n} {unit}" for n, unit in parts if n) or "0 s"
 
 
 def time_series_signal(series: pd.Series) -> tuple[float, str] | None:
@@ -153,7 +162,11 @@ def detect(state) -> dict:
     eda = load_profile(state, "eda", state.target_column)
     kinds = {c["name"]: c["kind"] for c in eda.get("columns", [])}
     sample = read_table(state.file_path, encoding=state.file_encoding, nrows=SAMPLE_ROWS)
+    return detect_frame(sample, kinds, state.modality_override)
 
+
+def detect_frame(sample: pd.DataFrame, kinds: dict[str, str], override: str | None = None) -> dict:
+    """The same decision for any table (also used by AI Insights to say what kind of data it is)."""
     scores: dict[str, float] = {"tabular": 0.0, "time_series": 0.0, "anomaly": 0.0, "text": 0.0, "image": 0.0,
                                 "graph": 0.0}
     evidence: dict[str, list[str]] = {k: [] for k in scores}
@@ -198,8 +211,8 @@ def detect(state) -> dict:
         scores["graph"] = graph_score
         evidence["graph"].append(graph_note)
 
-    if state.modality_override:
-        modality, reason = state.modality_override, "chosen by the user"
+    if override:
+        modality, reason = override, "chosen by the user"
     elif scores["image"] >= 0.9:
         modality, reason = "image", "the data is a list of images"
     elif scores["graph"] >= 0.85:

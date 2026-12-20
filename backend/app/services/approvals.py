@@ -13,11 +13,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.agents import approval_gates as gates
+from app.agents.graph import gates as graph_gates
 from app.core.errors import BadRequest, Conflict, NotFound
 from app.models import ApprovalRequest, Dataset, Workflow
 from app.repositories.tenant import TenantContext
 from app.services import audit
 from app.services import workflows as wf
+from app.services.remote_gpu import access as remote_access
 from app.workflows.ml_state import WorkflowState
 
 
@@ -155,6 +157,9 @@ def decide(db: Session, ctx: TenantContext, approval: ApprovalRequest, decision:
                       or resume_value["target_column"] != proposed_target)
     else:
         resume_value, recorded, edited = _gate_resume(approval.kind, workflow, decision)
+        if approval.kind == "graph_training_plan" and graph_gates.uses_remote(recorded["actions"]):
+            # Phase 7R: the run uses the approver's own account, so the approver must have one
+            remote_access.require_connection(db, ctx.organization_id, ctx.user.id)
 
     approval.status = "approved" if action == "approve" else "rejected"
     approval.decision = recorded
@@ -167,7 +172,10 @@ def decide(db: Session, ctx: TenantContext, approval: ApprovalRequest, decision:
                  details={"workflow_id": str(workflow.id), "kind": approval.kind, "edited": edited,
                           **({"columns_to_remove": recorded.get("columns_to_remove")}
                              if "columns_to_remove" in recorded else {}),
-                          **({"target_column": recorded.get("target_column")} if "target_column" in recorded else {})},
+                          **({"target_column": recorded.get("target_column")} if "target_column" in recorded else {}),
+                          **({"remote_gpu": recorded["actions"]["where"], "remote_consent": True}
+                             if isinstance(recorded.get("actions"), dict) and graph_gates.uses_remote(recorded["actions"])
+                             else {})},
                  ip=ip)
 
     if action == "reject" and workflow.type == wf.LEGACY:  # the Phase 1 graph has no reject path

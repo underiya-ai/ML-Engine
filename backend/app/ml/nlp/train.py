@@ -41,7 +41,7 @@ def coerce(frame: pd.DataFrame, text_columns: list[str], numeric: list[str], cat
     for c in numeric:
         X[c] = pd.to_numeric(frame[c], errors="coerce").astype("float64")
     for c in categorical:
-        X[c] = frame[c].where(frame[c].notna(), None).astype(object)
+        X[c] = frame[c].astype(object).where(frame[c].notna(), None)
     return X
 
 

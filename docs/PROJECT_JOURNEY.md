@@ -368,3 +368,44 @@ Design: [phases/PHASE_7D_GRAPH_DESIGN.md](phases/PHASE_7D_GRAPH_DESIGN.md). User
 - **Library na chale to apna chhota code.** PyTorch Geometric import nahi hua; 2-layer GCN / SAGE ~150 lines mein, koi naya dependency nahi.
 - **Laptop sleep = wall-clock budget khatam.** Run ne sach dikhaya (62 min), kuch chhupaya nahi.
 
+
+## Phase 7R: Remote GPU (Kaggle) (20 Dec 2026)
+
+Design: [phases/PHASE_7R_REMOTE_GPU_DESIGN.md](phases/PHASE_7R_REMOTE_GPU_DESIGN.md). User ka sawaal: "students ke paas GPU nahi hota, kya hum free GPU de sakte hain?" Free GPU providers dekhe (Kaggle, Colab, Lightning, Paperspace, SageMaker Studio Lab); sirf Kaggle ka official API + CLI hai jo server se chal sake. User ke faisle: Kaggle, abhi (7e se pehle), har user apna token (Kaggle terms: personal use).
+
+### Kya bana
+| Kaam | Tool | Kahan |
+|---|---|---|
+| User ka Kaggle account: token Kaggle se check, DPAPI se encrypt, kabhi wapas nahi | ctypes (Windows DPAPI), FastAPI | `app/services/remote_gpu/secrets.py`, `app/api/v1/connections.py`, `app/models/compute.py` + migration |
+| Kaggle library sirf alag process mein (khaali home, sirf us user ka token, server ke secrets nahi) | subprocess, kaggle 2.2.5 | `app/services/remote_gpu/kaggle_helper.py`, `kaggle.py` |
+| Generic runner: upload → wait → push (T4, time limit) → poll → download → delete; crash ke baad wahi run poll | Python | `app/services/remote_gpu/runner.py` |
+| Fixed training script (LLM ya user ka code nahi), weights `.npz` (pickle nahi) | PyTorch, numpy | `app/services/remote_gpu/templates/graph_gnn.py` |
+| Graph package (sirf training labels / training edges), weights check (naam, shape, NaN), yahin dobara score | numpy, scipy | `app/ml/graph/remote.py` |
+| Teen taale: workspace switch (admin), approver ka apna account, consent tick | SQLAlchemy | `app/services/remote_gpu/access.py`, `app/agents/graph/gates.py`, `app/services/approvals.py` |
+| Offline fake Kaggle jo script sach mein chalata hai (tests + demo) | subprocess | `app/services/remote_gpu/fake.py` |
+| UI: "Free GPU" page, sidebar "Remote GPU" switch, training gate pe "Run on" + consent, leaderboard badge | React | `pages/Accounts.jsx`, `App.jsx`, `components/graphApprovals.jsx`, `components/training.jsx` |
+| Tests | pytest | `tests/test_remote_gpu.py` (10 tests); poora suite 173 pass |
+
+### Seekh
+- **Bahar ke number pe bharosa nahi.** Kaggle se sirf weights aate hain; score hamesha server apne hidden test data pe nikalta hai.
+- **Library ka side effect bhi risk hai.** `import kaggle` turant login karta hai aur help print karta hai, isliye woh server process mein kabhi load nahi hota.
+- **Windows ki 260 character path limit.** Link model ka path 268 ho gaya aur `FileNotFoundError` aaya; folder naam chhote kiye (`gpu/link_sage/u`).
+- **Test bhi galat ho sakta hai.** Directed graph mein (u,v) aur (v,u) alag links hain; pehla test unhe ek maan raha tha aur jhootha "leak" dikha raha tha.
+- **Crash aur error alag hain.** Error pe Kaggle se run aur data delete; worker crash pe state bachti hai, retry wahi run poll karta hai, quota barbaad nahi.
+
+### Pehli baar asli setup (20 Dec 2026)
+Tests alag temporary database pe chalte the; normal tareeke se chalane pe ye mila:
+- `backend\.env` hi nahi thi (setup script kabhi chala nahi) → `scripts\create_db.ps1` chalaya.
+- Settings error ne Groq key ka hissa print kiya → `hide_input_in_errors=True` (`app/core/config.py`); keys rotate.
+- PostgreSQL ka `postgres` password bhool gaye → `pg_hba.conf` backup, localhost lines thodi der `trust`, `\password`, backup wapas.
+- **Setup script ka bug:** `.env` na ho to `$null += "..."` string banata hai, `SECRET_KEY` `DATABASE_URL` ke saath ek line mein chipak gaya → `@(...)` arrays (`scripts/create_db.ps1`), teen cases test.
+- Purana Vite `localhost` → IPv6, uvicorn IPv4 → login 500; `VITE_BACKEND_URL=http://127.0.0.1:8000`.
+- Doosra dataset upload karne pe har section pehla dataset dikhata raha: upload ke baad purani list ne selection reset kar diya (race). Fix: list refresh ke baad select, refresh ke beech reset nahi (`hooks.js`, `pages/Datasets.jsx`); har section ke upar "Dataset / Version" bar (`App.jsx`). Headless Edge se do uploads ke saath check.
+- AI Insights har dataset pe ek jaisa dikhta tha (naam `original.csv`, ids ko categorical bolta). Fix: router ka `detect_frame` reuse karke `services/data_kind.py` (kind, evidence, facts, next steps); prompt kind ke hisaab se, asli naam, khaali sections khaali; analyzer version 2; UI mein "What this data is" aur "What you can do next". Asli Gemini se payments / accounts / sales teen alag jawab.
+- Notifications sidebar popup se hata ke Approvals page ka aakhri tab bana diya (unread count, type badge, Review / Open run); sidebar pe sirf ek dot (`components/notifications.jsx`, `pages/Approvals.jsx`).
+- Bug: 0/1 label (float, NaN = khaali) pe `where(..., None)` NaN hi rehta tha aur `str(NaN)` se "nan" class ban gayi; unlabeled nodes predictions mein "known" dikhte. Fix `pd.isna` / `astype(object)` (`ml/graph/train.py`, `ml/graph/bundle.py`, `agents/graph/training.py`), naya test. GPU nahi chala kyunki workspace mein Remote GPU band tha (aur 600 nodes pe GPU ka fayda nahi).
+- Asli Kaggle run: upload "No such file". Kaggle library resume-state file ka naam poore path se banati hai (`TEMP\.kaggle-uploads\D__..._u_file.json`), jo 260 characters se lamba ho gaya. Fix: helper folder ke parent mein chdir karke sirf naam deta hai, temp home `storage\rt\<10 hex>` (`services/remote_gpu/kaggle_helper.py`, `kaggle.py`), naya test.
+- Worker ki poori samjhaish (kaise bana: `jobs` table, SKIP LOCKED claim, heartbeat + Stop, sweep, safe points, graceful shutdown, checkpoint se resume, inline mode tests mein) interview notes section 13.13 mein likhi. Seekh: code badalne ke baad worker bhi restart karna hota hai.
+- Kaggle `SaveKernel` 409 Conflict: dataset aur notebook ka slug/title ek hi tha → dataset ab `...-data`; helper Kaggle ka response text bhi error mein deta hai (redacted). Aur decision ke baad (job queued) page purana gate + "Start training" dikhata tha, kyunki checkpoint mein interrupt worker ke resume tak rehta hai → snapshot `interrupt` sirf `awaiting_approval` pe; tests.
+- Kaggle push ka `ref` URL path (`/code/owner/slug`) tha, status/logs/output/delete sirf `owner/slug` maante hain → `kernel_ref()` normalize (saved purane refs bhi), test. 1.0 score ki jaanch: label shuffle pe F1 0.49 (chance), to leakage nahi; sample fraud ring apni community hai.
+- 20 Dec 2026: dataset tile pe delete (inline confirm; running pipeline ho to server 409 deta hai), aur Kaggle GPU pe chal rahe model ka live status leaderboard mein (kadam + beeta hua time, koi fake percent nahi).

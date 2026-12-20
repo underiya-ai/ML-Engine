@@ -54,7 +54,8 @@ def _workspace(db, ctx, workspace_id) -> Workspace:
 @router.patch("/workspaces/{workspace_id}", response_model=WorkspaceOut)
 def update_workspace(workspace_id: uuid.UUID, body: WorkspaceUpdate, request: Request, ctx: WsWriter,
                      db: DbSession):
-    """Rename, and / or allow or stop sending data samples to the LLM provider (admins only)."""
+    """Rename; allow or stop sending data samples to the LLM provider; allow or stop remote GPU training
+    on members' own accounts (admins only)."""
     ws = _workspace(db, ctx, workspace_id)
     if body.name is not None and body.name.strip() != ws.name:
         ws.name = body.name.strip()
@@ -65,6 +66,11 @@ def update_workspace(workspace_id: uuid.UUID, body: WorkspaceUpdate, request: Re
         audit.record(db, "workspace.llm_data_sharing", user_id=ctx.user.id, organization_id=ctx.organization_id,
                      resource_type="workspace", resource_id=ws.id, ip=client_ip(request),
                      details={"enabled": body.llm_data_sharing})
+    if body.remote_compute is not None and body.remote_compute != ws.remote_compute:
+        ws.remote_compute = body.remote_compute
+        audit.record(db, "workspace.remote_compute", user_id=ctx.user.id, organization_id=ctx.organization_id,
+                     resource_type="workspace", resource_id=ws.id, ip=client_ip(request),
+                     details={"enabled": body.remote_compute})
     _commit_unique(db, "A workspace with this name already exists")
     return ws
 

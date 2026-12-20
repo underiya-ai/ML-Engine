@@ -9,7 +9,10 @@ node prediction with a node table from the same workspace, link prediction, comm
 """
 
 import io
+import tempfile
+from pathlib import Path
 
+import joblib
 import numpy as np
 import pandas as pd
 import pytest
@@ -200,6 +203,28 @@ def test_trained_models_beat_chance_on_planted_groups():
     task = GT.make_node_task(g, structural, None, [], [], role, "node_classification", 1)
     report, pred, proba, _ = GT.evaluate_node(task, "graph_label_propagation", {}, "f1_macro", 1, lambda: None)
     assert report["accuracy"] > 0.6 and len(pred) == g.n and proba.shape == (g.n, 3)
+
+
+def test_missing_number_labels_are_unknown_nodes_not_a_class():
+    """A 0/1 label read from CSV is float64 with NaN for unlabelled nodes. Those nodes must be
+    predicted, never become a class called 'nan' (bug seen on a fraud dataset)."""
+    from app.ml.graph import bundle
+
+    g = _graph(_edges(with_time=False))
+    people = _people().set_index("person_id")
+    codes = {name: float(i) for i, name in enumerate(sorted(people["role"].dropna().unique()))}
+    labels = pd.Series([codes.get(people["role"].get(k)) for k in g.nodes], dtype="float64")
+    labels[::3] = np.nan
+    structural = pd.DataFrame({"degree": g.adjacency().sum(axis=1).A1}, dtype="float64")
+    task = GT.make_node_task(g, structural, None, [], [], labels, "node_classification", 1)
+    assert "nan" not in task.classes and task.classes == sorted(str(v) for v in codes.values())
+    assert (np.isnan(task.y) == labels.isna().to_numpy()).all()      # unknown stays unknown, known stays known
+
+    path = bundle.save_node(algorithm="graph_label_propagation", task="node_classification", target="role",
+                            classes=task.classes, nodes=g.nodes, pred=np.zeros(g.n, dtype=int), proba=None,
+                            known=labels, metric="f1_macro", directory=Path(tempfile.mkdtemp()))
+    known = joblib.load(path)["graph"]["known"]
+    assert all((k is None) == pd.isna(v) for k, v in zip(known, labels))
 
 
 # --- API end to end -------------------------------------------------------------------

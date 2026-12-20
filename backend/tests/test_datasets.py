@@ -49,6 +49,35 @@ def test_insights_use_summary_agent(client, register):
     assert response.json()["result"]["summary"]["dataset_summary"] == "8 rows, 6 columns"
 
 
+def test_insights_fit_the_kind_of_data(client, register, monkeypatch):
+    """Two different datasets must not get the same insights: the agent is told the real name
+    and the detected kind (here a network), and the result carries the deterministic facts."""
+    import random
+
+    import app.agents.summary_agent as summary_module
+    from tests.conftest import fake_summary
+
+    seen = []
+    monkeypatch.setattr(summary_module, "summary_agent", lambda state: (seen.append(state), fake_summary(state))[1])
+    rng = random.Random(0)
+    rows = ["sender_id,receiver_id,amount"] + [
+        f"u{rng.randrange(40)},u{rng.randrange(40)},{rng.randint(1, 500)}" for _ in range(400)]
+    alice = register()
+    graph_id = alice.upload("\n".join(rows) + "\n", name="payments.csv").json()["id"]
+    table_id = alice.upload().json()["id"]
+
+    graph = client.post(f"/api/v1/datasets/{graph_id}/insights", headers=alice.headers()).json()["result"]
+    table = client.post(f"/api/v1/datasets/{table_id}/insights", headers=alice.headers()).json()["result"]
+
+    assert graph["data_kind"]["kind"] == "graph"
+    network = graph["data_kind"]["facts"]["network"]
+    assert (network["source_column"], network["target_column"], network["links"]) == ("sender_id", "receiver_id", 400)
+    assert table["data_kind"]["kind"] != "graph"
+    assert seen[0]["dataset_name"].startswith("payments.csv") and seen[0]["data_kind"]["kind"] == "graph"
+    assert seen[0]["profile_state"]["dataset_name"] == "payments.csv"      # not the stored original.csv
+    assert "column_kinds" not in seen[0]["data_kind"]
+
+
 def test_delete_removes_files(client, register):
     alice = register()
     dataset_id = alice.upload().json()["id"]

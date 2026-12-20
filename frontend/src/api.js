@@ -116,6 +116,12 @@ export const api = {
   createWorkspace: (name) => request("/workspaces", json("POST", { name })),
   updateWorkspace: (id, changes) => request(`/workspaces/${id}`, json("PATCH", changes)),
 
+  // the user's own remote GPU account (Phase 7R); the token is sent once and never returned
+  connections: () => request("/me/connections"),
+  connectKaggle: (body) => request("/me/connections/kaggle", json("PUT", body)),
+  checkKaggle: () => request("/me/connections/kaggle/check", { method: "POST" }),
+  disconnectKaggle: () => request("/me/connections/kaggle", { method: "DELETE" }),
+
   // datasets
   listDatasets: () => request("/datasets?limit=200"),
   uploadDataset: (file) => {

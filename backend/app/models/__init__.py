@@ -2,6 +2,7 @@
 from app.models.agent_run import AgentRun
 from app.models.approval import APPROVAL_KINDS, APPROVAL_STATUSES, ApprovalRequest
 from app.models.audit import AuditLog
+from app.models.compute import COMPUTE_PROVIDERS, ComputeConnection
 from app.models.auth import RefreshToken
 from app.models.job import EVENT_LEVELS, JOB_KINDS, JOB_STATUSES, Job, WorkflowEvent
 from app.models.model_candidate import CANDIDATE_STATUSES, ModelCandidate
@@ -13,7 +14,7 @@ from app.models.user import User
 from app.models.workflow import MODALITIES, WORKFLOW_STATUSES, WORKFLOW_TYPES, Workflow
 
 __all__ = [
-    "AgentRun", "APPROVAL_KINDS", "APPROVAL_STATUSES", "ApprovalRequest", "AuditLog", "Dataset", "DatasetProfile", "DatasetVersion", "PROFILE_KINDS", "Organization", "OrganizationMember", "Project", "RefreshToken",
+    "AgentRun", "ComputeConnection", "COMPUTE_PROVIDERS", "APPROVAL_KINDS", "APPROVAL_STATUSES", "ApprovalRequest", "AuditLog", "Dataset", "DatasetProfile", "DatasetVersion", "PROFILE_KINDS", "Organization", "OrganizationMember", "Project", "RefreshToken",
     "ROLES", "User", "Job", "JOB_KINDS", "JOB_STATUSES", "EVENT_LEVELS", "WorkflowEvent", "ModelCandidate",
     "CANDIDATE_STATUSES", "Notification", "NOTIFICATION_KINDS", "MODALITIES", "WORKFLOW_STATUSES", "WORKFLOW_TYPES", "Workflow", "Workspace",
     "RegisteredModel", "ModelVersion", "ApiKey", "PredictionRequest", "MODEL_STAGES", "PREDICTION_SOURCES",

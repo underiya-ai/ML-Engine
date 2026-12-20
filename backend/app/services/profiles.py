@@ -55,9 +55,14 @@ def _insights(dataset: Dataset, version: DatasetVersion, target: str | None):
     from app.agents.summary_agent import summary_agent
     from app.services.profile_extractor import extract_profile_data
 
+    from app.services import data_kind
+
     profile = extract_profile_data(str(versions.path_of(version)), version.encoding)
-    summary = summary_agent({"profile_state": profile})["summary_state"]
-    return {"profile": profile, "summary": summary}, None
+    profile["dataset_name"] = dataset.name            # not the stored file name (original.csv)
+    kind = data_kind.describe(versions.read(version))
+    summary = summary_agent({"profile_state": profile, "dataset_name": f"{dataset.name} (v{version.version})",
+                             "data_kind": {k: v for k, v in kind.items() if k != "column_kinds"}})["summary_state"]
+    return {"profile": profile, "summary": summary, "data_kind": kind}, None
 
 
 def _report(dataset: Dataset, version: DatasetVersion, target: str | None):
@@ -72,7 +77,7 @@ def _report(dataset: Dataset, version: DatasetVersion, target: str | None):
 ANALYZERS: dict[str, Analyzer] = {
     "eda": Analyzer(version=1, uses_target=True, compute=_eda),
     "quality": Analyzer(version=quality_service.ANALYZER_VERSION, uses_target=True, compute=_quality),
-    "insights": Analyzer(version=1, uses_target=False, compute=_insights),
+    "insights": Analyzer(version=2, uses_target=False, compute=_insights),   # 2: fits the kind of data
     "report": Analyzer(version=1, uses_target=False, compute=_report),
 }
 

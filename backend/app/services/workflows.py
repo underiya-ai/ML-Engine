@@ -628,7 +628,9 @@ def snapshot(db: Session, workflow: Workflow) -> dict:
         "created_at": workflow.created_at,
         "started_at": workflow.started_at,
         "completed_at": workflow.completed_at,
-        "interrupt": interrupts[0] if interrupts else None,
+        # Only while the run really waits: after a decision the checkpoint still holds the old
+        # question until the worker resumes the graph, and it must not be offered again
+        "interrupt": interrupts[0] if interrupts and workflow.status == "awaiting_approval" else None,
         "approval_id": approval.id if approval else None,
         "retry_count": workflow.retry_count or 0,
         "can_retry": workflow.status == "failed",

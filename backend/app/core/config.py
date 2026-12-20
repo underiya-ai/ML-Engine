@@ -20,6 +20,8 @@ class Settings(BaseSettings):
         # utf-8-sig: a .env written by PowerShell with a BOM is still read correctly
         env_file_encoding="utf-8-sig",
         extra="ignore",
+        # A missing setting must never print the others (API keys) in the error message
+        hide_input_in_errors=True,
     )
 
     app_name: str = "ML Engine"
@@ -74,6 +76,15 @@ class Settings(BaseSettings):
     graph_max_edges: int = 2_000_000     # a larger edge list stops at the graph review with a clear message
     graph_gnn_max_edges: int = 500_000   # above this, GNNs are left out by the rules (user may still pick them)
     graph_link_top_nodes: int = 1_000    # new-link suggestions are written for this many most active nodes
+
+    # Remote GPU (Phase 7R). Each user connects their own Kaggle account; the workspace admin
+    # must allow it and the user consents per run. "fake" = an offline provider for tests.
+    remote_gpu_provider: Literal["kaggle", "fake"] = "kaggle"
+    remote_poll_seconds: float = 15.0
+    remote_queue_minutes: int = 20        # extra wait on top of the training budget (Kaggle queue + start)
+    remote_call_timeout_seconds: int = 300  # one Kaggle API call (upload / download may be slow)
+    remote_max_output_mb: int = 200       # larger result files are refused
+    kaggle_accelerator: str = "NvidiaTeslaT4"
 
     # HTTP
     frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173"

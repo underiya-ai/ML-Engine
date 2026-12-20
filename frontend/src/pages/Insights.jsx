@@ -1,7 +1,61 @@
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
 import { RETRY_DELAY_MS, retryWhileComputing, useDatasets, useVersions } from "../hooks";
-import { BulletList, Card, Empty, ErrorBox, JsonView, Loader, PageHeader } from "../components/ui";
+import { Badge, BulletList, Card, Empty, ErrorBox, JsonView, Loader, PageHeader } from "../components/ui";
+
+const KIND_TONE = { graph: "violet", time_series: "blue", text: "aqua", tabular: "neutral", anomaly: "amber" };
+
+// "average_links_per_node" -> "Average links per node"
+const words = (key) => key.charAt(0).toUpperCase() + key.slice(1).replaceAll("_", " ");
+const show = (value) =>
+  Array.isArray(value) ? value.join(", ") || "none"
+  : typeof value === "number" && !Number.isInteger(value) ? (value < 1 ? `${(value * 100).toFixed(1)}%` : value.toFixed(2))
+  : String(value);
+const hasItems = (list) => Array.isArray(list) && list.length > 0;
+
+function DataKind({ kind, summary }) {
+  const groups = Object.entries(kind.facts || {});
+  return (
+    <Card
+      title="What this data is"
+      subtitle="Detected by fixed rules from the columns, then explained by the AI"
+      actions={<Badge tone={KIND_TONE[kind.kind] || "neutral"}>{kind.label}</Badge>}
+    >
+      {summary.data_kind_summary && <p className="mb-3">{summary.data_kind_summary}</p>}
+      <p className="text-sm text-slate-600 mb-2">Why: {kind.reason}.</p>
+      <BulletList items={kind.evidence} />
+      {hasItems(kind.also_looks_like) && (
+        <p className="text-sm text-slate-600 mt-2 flex flex-wrap items-center gap-1">
+          Can also be used as: {kind.also_looks_like.map((label) => <Badge key={label}>{label}</Badge>)}
+        </p>
+      )}
+      {groups.length > 0 && (
+        <div className="grid-2 mt-3">
+          {groups.map(([group, values]) => (
+            <div key={group} className="rounded-lg border border-slate-200 p-3">
+              <p className="font-semibold text-sm mb-1">{words(group)}</p>
+              <dl className="text-sm grid grid-cols-2 gap-x-3 gap-y-1">
+                {Object.entries(values).map(([key, value]) => (
+                  <div key={key} className="contents">
+                    <dt className="text-slate-500">{words(key)}</dt>
+                    <dd className="font-medium break-words">{show(value)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+const SUMMARIES = [
+  ["dataset_summary", "Dataset summary"],
+  ["data_quality_summary", "Data quality"],
+  ["numerical_features_summary", "Number columns"],
+  ["categorical_features_summary", "Category columns"],
+];
 
 const SECTIONS = [
   ["missing_value_insights", "Missing values"],
@@ -67,25 +121,39 @@ export default function Insights() {
         <Empty>Click “Generate insights” to get a short, plain-language summary of this dataset.</Empty>
       )}
 
+      {summary && !data.data_kind && (
+        <p className="text-sm text-slate-600">These insights were made before data-type detection. Click Regenerate for insights that fit this data.</p>
+      )}
+
       {summary && (
         <>
+          {data.data_kind && <DataKind kind={data.data_kind} summary={summary} />}
+
+          {(hasItems(summary.kind_insights) || hasItems(summary.next_steps)) && (
+            <div className="grid-2">
+              {hasItems(summary.kind_insights) && (
+                <Card title={`Insights for ${data.data_kind?.label?.split(" (")[0].toLowerCase() || "this"} data`}>
+                  <BulletList items={summary.kind_insights} />
+                </Card>
+              )}
+              {hasItems(summary.next_steps) && (
+                <Card title="What you can do next">
+                  <BulletList items={summary.next_steps} />
+                </Card>
+              )}
+            </div>
+          )}
+
           <div className="grid-2">
-            <Card title="Dataset summary">
-              <p>{summary.dataset_summary}</p>
-            </Card>
-            <Card title="Data quality">
-              <p>{summary.data_quality_summary}</p>
-            </Card>
-            <Card title="Numerical features">
-              <p>{summary.numerical_features_summary}</p>
-            </Card>
-            <Card title="Categorical features">
-              <p>{summary.categorical_features_summary}</p>
-            </Card>
+            {SUMMARIES.filter(([key]) => summary[key]).map(([key, label]) => (
+              <Card key={key} title={label}>
+                <p>{summary[key]}</p>
+              </Card>
+            ))}
           </div>
 
           <div className="grid-2">
-            {SECTIONS.map(([key, label]) => (
+            {SECTIONS.filter(([key]) => hasItems(summary[key])).map(([key, label]) => (
               <Card key={key} title={label}>
                 <BulletList items={summary[key]} />
               </Card>

@@ -48,6 +48,9 @@ class Workspace(IdMixin, TimestampMixin, Base):
     # May agents send samples of this workspace's data (e.g. masked text rows) to the LLM provider?
     # Off by default; only aggregate facts (column names, statistics, top words) are sent then.
     llm_data_sharing: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # May members train on their own remote GPU account (Kaggle)? Training rows (never test data)
+    # then leave this server. Off by default; only admins change it (audit log).
+    remote_compute: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     organization: Mapped[Organization] = relationship(back_populates="workspaces")
 

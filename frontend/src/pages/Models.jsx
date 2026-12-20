@@ -309,7 +309,7 @@ function TryIt({ modelId, version, card }) {
         {card.input_schema.map((col) => (
           <label key={col.name} className={`field ${col.free_text ? "sm:col-span-2" : ""}`}>
             <span>
-              {col.name} <span className="muted">({col.kind}{col.used_for ? `, ${col.used_for}` : ""})</span>
+              {col.name} <span className="muted">({col.kind}{col.used_for ? `, ${col.used_for}` : ""}{col.optional ? ", optional" : ""})</span>
             </span>
             {col.free_text ? (
               <textarea
@@ -357,7 +357,39 @@ function TryIt({ modelId, version, card }) {
         {predict.error && <ErrorBox error={predict.error} />}
         {row && (
           <div className="flex flex-col gap-3">
-            {row.anomaly_score !== undefined ? (
+            {row.links ? (
+              <>
+                <Stat label={`Top ${row.k} new links for ${row.source}`} value={row.links.length} note={`${predict.data.model} v${predict.data.version} · ${predict.data.latency_ms} ms`} />
+                {row.links.length ? (
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Node</th>
+                        <th>Score</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {row.links.map((l) => (
+                        <tr key={l.target}>
+                          <td>{l.target}</td>
+                          <td>{l.score}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <p className="muted m-0 text-sm">No candidate: this node has no neighbours of neighbours yet.</p>
+                )}
+              </>
+            ) : row.score !== undefined ? (
+              <>
+                <Stat label={`Link score ${row.source} → ${row.target}`} value={row.score} note={`${predict.data.model} v${predict.data.version} · ${predict.data.latency_ms} ms`} />
+                <div>
+                  <Badge tone={row.already_linked ? "neutral" : "aqua"}>{row.already_linked ? "Already linked" : "Not linked yet"}</Badge>
+                </div>
+                <p className="muted m-0 text-xs">Higher = more likely. Compare scores between pairs; one score alone is not a probability.</p>
+              </>
+            ) : row.anomaly_score !== undefined ? (
               <>
                 <Stat
                   label="Anomaly score (0 = typical, 1 = most unusual)"
@@ -383,6 +415,13 @@ function TryIt({ modelId, version, card }) {
                 value={row.topic ?? String(row.cluster ?? row.prediction)}
                 note={`${predict.data.model} v${predict.data.version} · ${predict.data.latency_ms} ms`}
               />
+            )}
+            {row.label_source && (
+              <div>
+                <Badge tone={row.label_source === "known" ? "blue" : "aqua"}>
+                  {row.label_source === "known" ? `Known label: ${row.known_label}` : "Predicted by the model (no known label)"}
+                </Badge>
+              </div>
             )}
             {row.top_words?.length > 0 && (
               <div>

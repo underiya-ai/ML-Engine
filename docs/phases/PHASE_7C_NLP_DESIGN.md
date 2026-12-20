@@ -133,6 +133,8 @@ modality_router ── text ──► nlp_lead
 
 ## 10. Aage ke liye: GPU via Kaggle (abhi nahi banega)
 
+> Update (20 Dec 2026): generic Kaggle GPU runner ka design [PHASE_7D_GRAPH_DESIGN.md](PHASE_7D_GRAPH_DESIGN.md) section 4 mein likha gaya, lekin user ne use abhi rok diya; baad mein banega.
+
 User ka faisla (20 Dec 2026): **students ke paas GPU nahi hota, isliye platform se hi Kaggle ke free GPU pe model train/fine-tune ho sake.** Ye system tab banega jab deep learning (bade fine-tuning, Vision 7e, Graph 7d ke PyTorch models) aayega. 7c mein sab CPU pe chalta hai, isliye 7c ko iski zaroorat nahi.
 
 Research (20 Dec 2026) se jo pata chala, aur jo design ka aadhaar banega:

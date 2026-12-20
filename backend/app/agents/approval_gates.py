@@ -11,15 +11,19 @@ from langgraph.types import interrupt
 
 from app.agents.base import step_run
 from app.agents.anomaly import gates as anomaly
+from app.agents.graph import gates as graph
 from app.agents.nlp import gates as nlp
 from app.agents.tabular import gates as tabular
 from app.agents.timeseries import gates as timeseries
 
 
-GATE_NODES = {**tabular.GATE_NODES, **timeseries.GATE_NODES, **anomaly.GATE_NODES, **nlp.GATE_NODES}
+GATE_NODES = {**tabular.GATE_NODES, **timeseries.GATE_NODES, **anomaly.GATE_NODES, **nlp.GATE_NODES,
+              **graph.GATE_NODES}
 
 
 def _module(kind: str):
+    if kind in graph.GATE_NODES:
+        return graph
     if kind in nlp.GATE_NODES:
         return nlp
     if kind in anomaly.GATE_NODES:

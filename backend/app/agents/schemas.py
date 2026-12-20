@@ -348,3 +348,83 @@ class TopicName(BaseModel):
 class TopicNames(BaseModel):
     names: list[TopicName] = Field(default_factory=list)
     summaries: dict[str, str] = Field(default_factory=dict)  # topic id -> AI summary (only with data sharing)
+
+
+# --- Graph (Phase 7d) -------------------------------------------------------------------
+
+class EdgePair(BaseModel):
+    source: str
+    target: str
+    overlap: float = 0
+    named: bool = True
+
+
+class GraphLabelCandidate(BaseModel):
+    column: str
+    kind: Literal["classification", "regression"]
+    classes: int | None = None
+    labelled_share: float = 0
+    named: bool = False
+    reason: str = ""
+
+
+class NodeTableCandidate(BaseModel):
+    dataset_id: str
+    name: str
+    version: int
+    id_column: str
+    overlap: float
+    matched: int = 0
+    table_share: float = 0.0
+    feature_columns: dict[str, str] = Field(default_factory=dict)   # column -> numeric | categorical
+    excluded: dict[str, str] = Field(default_factory=dict)
+    labels: list[GraphLabelCandidate] = Field(default_factory=list)
+
+
+class GraphProfile(BaseModel):
+    """Rules only: edge columns, weights, timestamps, graph shape and candidate node tables."""
+    edge_pairs: list[EdgePair]
+    weight_options: list[str] = Field(default_factory=list)
+    time_options: list[str] = Field(default_factory=list)
+    directed_guess: bool = False
+    reciprocity: float = 0
+    nodes: int = 0
+    edges: int = 0
+    node_tables: list[NodeTableCandidate] = Field(default_factory=list)
+
+
+class NodeTableChoice(BaseModel):
+    dataset_id: str
+    version: int | None = None
+    id_column: str
+
+
+class GraphProblem(BaseModel):
+    task: Literal["node_prediction", "link_prediction", "insights"]
+    source: str
+    target: str
+    weight: str | None = None
+    time: str | None = None
+    directed: bool = False
+    node_table: NodeTableChoice | None = None
+    label_column: str | None = None
+    node_features: list[str] = Field(default_factory=list)
+    reason: str = ""
+
+
+class GraphPrepPlan(BaseModel):
+    remove_self_loops: bool = True
+    merge_duplicates: bool = True
+    weight_rule: Literal["sum", "max", "count"] = "sum"
+    keep_isolated: bool = True
+    largest_component_only: bool = False
+    reason: str = ""
+
+
+class CommunityName(BaseModel):
+    community: int
+    name: str = Field(max_length=60)
+
+
+class CommunityNames(BaseModel):
+    names: list[CommunityName] = Field(default_factory=list)

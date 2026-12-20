@@ -4,6 +4,7 @@ import { TrainingEditor } from "./training";
 import { TsCleaningEditor, TsReviewEditor, TsTrainingEditor } from "./tsApprovals";
 import { AnomalyPrepEditor, AnomalyReviewEditor, AnomalyThresholdEditor, AnomalyTrainingEditor } from "./adApprovals";
 import { NlpLabelingEditor, NlpPrepEditor, NlpReviewEditor, NlpTopicsEditor, NlpTrainingEditor } from "./nlpApprovals";
+import { GraphCommunitiesEditor, GraphPrepEditor, GraphReviewEditor, GraphTrainingEditor } from "./graphApprovals";
 
 // Phase 4: one editor per approval kind, shared by the Pipeline page and the Approval Center.
 // The server validates every edit with the same rules as an agent's plan; its reasons are shown here.
@@ -26,6 +27,10 @@ export const KIND_LABEL = {
   nlp_labeling: "Text: check AI labels",
   nlp_training_plan: "Text models & budget",
   nlp_topics: "Text: topics",
+  graph_review: "Graph: task & columns",
+  graph_prep_plan: "Graph: cleaning",
+  graph_training_plan: "Graph models & budget",
+  graph_communities: "Graph: communities",
 };
 
 export const STATUS_TONE = {
@@ -106,6 +111,10 @@ export function ApprovalPanel({ payload, onDecide, busy, error }) {
   if (kind === "anomaly_prep_plan") return <AnomalyPrepEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "anomaly_training_plan") return <AnomalyTrainingEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "anomaly_threshold") return <AnomalyThresholdEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "graph_review") return <GraphReviewEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "graph_prep_plan") return <GraphPrepEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "graph_training_plan") return <GraphTrainingEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "graph_communities") return <GraphCommunitiesEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "nlp_review") return <NlpReviewEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "nlp_prep_plan") return <NlpPrepEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "nlp_labeling") return <NlpLabelingEditor payload={payload} decide={decide} footer={footer} />;

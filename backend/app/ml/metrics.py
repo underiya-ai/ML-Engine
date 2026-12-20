@@ -42,6 +42,9 @@ def score(metric: str, estimator, X, y, n_classes: int | None = None) -> float:
         if not hasattr(estimator, "predict_proba"):  # multiclass AUC needs probabilities
             raise ValueError("roc_auc needs class probabilities for more than two classes")
         return float(skm.roc_auc_score(y, scores, multi_class="ovr", labels=list(range(scores.shape[1]))))
+    if metric in ("average_precision", "hits_at_20"):  # link prediction: y = 1 for a real edge, 0 for a non-edge
+        ranked = estimator.predict_proba(X)[:, 1]
+        return ranking_score(metric, np.asarray(y), ranked)
     pred = estimator.predict(X)
     value = {
         "accuracy": lambda: skm.accuracy_score(y, pred),
@@ -52,6 +55,20 @@ def score(metric: str, estimator, X, y, n_classes: int | None = None) -> float:
         "r2": lambda: skm.r2_score(y, pred),
     }[metric]()
     return float(value)
+
+
+def ranking_score(metric: str, y, scores) -> float:
+    """average_precision, or hits_at_20: share of real edges scored above the 20th best non-edge (OGB style)."""
+    y, scores = np.asarray(y), np.asarray(scores, dtype=float)
+    if metric == "average_precision":
+        return float(skm.average_precision_score(y, scores))
+    if metric == "roc_auc":
+        return float(skm.roc_auc_score(y, scores))
+    negatives = np.sort(scores[y == 0])[::-1]
+    if len(negatives) == 0:
+        return 1.0
+    cut = negatives[min(19, len(negatives) - 1)]
+    return float((scores[y == 1] > cut).mean())
 
 
 def clustering_score(X_transformed, labels, seed: int) -> float:

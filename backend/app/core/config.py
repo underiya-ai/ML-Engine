@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     nlp_model_dir: Path | None = None
     nlp_embed_max_rows: int = 50_000    # above this, embedding models are left out by the rules
     nlp_setfit_max_rows: int = 20_000   # above this, the fine-tuned model is left out by the rules
+    graph_max_edges: int = 2_000_000     # a larger edge list stops at the graph review with a clear message
+    graph_gnn_max_edges: int = 500_000   # above this, GNNs are left out by the rules (user may still pick them)
+    graph_link_top_nodes: int = 1_000    # new-link suggestions are written for this many most active nodes
 
     # HTTP
     frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173"

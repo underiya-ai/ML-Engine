@@ -339,3 +339,32 @@ Design: [phases/PHASE_7C_NLP_DESIGN.md](phases/PHASE_7C_NLP_DESIGN.md). User ke 
 - **Windows pe Hugging Face cache symlink banata hai** (Developer Mode chahiye). Hal: `local_dir` mein pinned revision download, 0 symlinks.
 - **Model jo use karta hai aur insaan ko jo dikhate hain, alag ho sakta hai.** Model "tra" jaise tukde use karta hai; explanation sirf poore words dikhata hai.
 - **Live run ne 4 bug pakde** jo unit tests se chhoot gaye the (topic count, mask tags dobara cleaning pe, explanation words, stepper). Isliye har phase ke baad asli LLM + browser check.
+
+## Phase 7d: Graph ML Lead Agent (20 Dec 2026)
+
+Design: [phases/PHASE_7D_GRAPH_DESIGN.md](phases/PHASE_7D_GRAPH_DESIGN.md). User ke faisle: teeno kaam (node prediction, link prediction, communities); edges CSV + optional node table (doosra dataset); graph features + chhota GNN, CPU pe. Kaggle GPU runner design mein likha, lekin user ne kaha "abhi mat karo".
+
+### Kya bana
+| Kaam | Tool | Kahan |
+|---|---|---|
+| Router: edge columns + shared ids = `graph`; `member_a/member_b` jaise naam = sirf suggestion | pandas | `app/agents/orchestrator/router.py` |
+| Graph banana (id map: 7, 7.0, "7" ek hi node), preparation (self-loops, duplicates merge, weights) | pandas, numpy, scipy | `app/ml/graph/build.py`, `prep.py` |
+| Node features: degree, PageRank, clustering, core, betweenness, Louvain community, spectral embedding | networkx, scipy | `app/ml/graph/features.py`, `communities.py` |
+| Imaandar splits: node holdout, link test edges pehle hatana, time split, negatives | numpy | `app/ml/graph/splits.py` |
+| Link heuristics (Common neighbours, Jaccard, Adamic-Adar, RA, PA) + pair features | scipy sparse | `app/ml/graph/heuristics.py` |
+| GCN / GraphSAGE apne code mein (PyG torch 2.16 pe nahi chalta) | PyTorch | `app/ml/graph/gnn.py` |
+| 15 graph models, shared Trainer ka subclass + label propagation baseline | scikit-learn, LightGBM, Optuna | `app/ml/graph/models.py`, `train.py` |
+| Node table join (tenant guard, unique id column), bundle + `/predict` (node, top-k links, pair score) | joblib | `app/ml/graph/nodes.py`, `bundle.py`, `app/ml/inference.py` |
+| Agents + 4 approval gates + subgraph, community traits + naam | LangGraph | `app/agents/graph/` |
+| Naye versions `graph_prepared`, `graph_nodes`, `graph_links`; naya run result table pe kabhi nahi | SQLAlchemy | `app/services/workflows.py`, `app/api/v1/workflows.py` |
+| UI: "Graph" data type, 6 steps, 4 approval forms, graph picture (SVG, legend, tooltip), results, Models pe node / links | React | `components/graphApprovals.jsx`, `components/graphFindings.jsx`, `pages/Pipeline.jsx`, `pages/Models.jsx` |
+| Tests | pytest | `tests/test_graph.py` (12 tests) |
+
+### Seekh
+- **Link prediction ki sabse badi galti:** test edge graph mein reh jaaye to "common neighbours" jawab bata deta hai. Isliye test edges sabse pehle hatate hain, phir hi koi feature banta hai.
+- **Structure khud ek feature hai.** Fraud ring kisi column se nahi, graph ke shape (spectral embedding) se pakda gaya.
+- **Ids ka match "values ka match" nahi.** 0-33 ids kisi bhi count column se match kar jaate hain; id column ko unique hona chahiye.
+- **Result bhi ek version hai, lekin input nahi.** "Latest" pe dobara chalaya to graph ki jagah per-node table pe chala; ab result versions skip hote hain.
+- **Library na chale to apna chhota code.** PyTorch Geometric import nahi hua; 2-layer GCN / SAGE ~150 lines mein, koi naya dependency nahi.
+- **Laptop sleep = wall-clock budget khatam.** Run ne sach dikhaya (62 min), kuch chhupaya nahi.
+

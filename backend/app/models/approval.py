@@ -11,7 +11,8 @@ from app.db.base import Base, IdMixin
 APPROVAL_KINDS = ("review", "cleaning_plan", "encoding_plan", "scaling_plan", "training_plan",
                   "ts_review", "ts_cleaning_plan", "ts_training_plan",
                   "anomaly_review", "anomaly_prep_plan", "anomaly_training_plan", "anomaly_threshold",
-                  "nlp_review", "nlp_prep_plan", "nlp_labeling", "nlp_training_plan", "nlp_topics")
+                  "nlp_review", "nlp_prep_plan", "nlp_labeling", "nlp_training_plan", "nlp_topics",
+                  "graph_review", "graph_prep_plan", "graph_training_plan", "graph_communities")
 APPROVAL_STATUSES = ("pending", "approved", "rejected", "cancelled", "expired")
 
 

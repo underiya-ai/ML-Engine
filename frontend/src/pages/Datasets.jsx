@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useCan, useDatasets, useVersions } from "../hooks";
 import { Badge, Card, DataTable, Empty, ErrorBox, Loader, PageHeader } from "../components/ui";
+import { Icon } from "../components/icons";
 
 const formatSize = (bytes) =>
   bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
@@ -16,18 +17,23 @@ export default function Datasets() {
   const navigate = useNavigate();
   const inputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
+  const [confirming, setConfirming] = useState(null); // id of the dataset whose delete is being confirmed
 
   const upload = useMutation({
     mutationFn: api.uploadDataset,
-    onSuccess: (dataset) => {
+    onSuccess: async (dataset) => {
+      // the new dataset becomes the active one in every section
+      await queryClient.invalidateQueries({ queryKey: ["datasets"] });
       setSelected(dataset.id);
-      queryClient.invalidateQueries({ queryKey: ["datasets"] });
     },
   });
 
   const remove = useMutation({
     mutationFn: (id) => api.deleteDataset(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["datasets"] }),
+    onSuccess: () => {
+      setConfirming(null);
+      queryClient.invalidateQueries({ queryKey: ["datasets"] });
+    },
   });
 
   const preview = useQuery({
@@ -97,29 +103,64 @@ export default function Datasets() {
       )}
 
       <Card title="Datasets in this workspace">
-        <ErrorBox error={error?.message} />
+        <ErrorBox error={error?.message || remove.error?.message} />
         {isLoading ? (
           <Loader />
         ) : !datasets.length ? (
           <Empty>No datasets yet.{canWrite ? " Upload a CSV to begin." : ""}</Empty>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-2.5">
-            {datasets.map((d) => (
-              <button
-                key={d.id}
-                className={`tile text-left ${d.id === selected?.id ? "active" : ""}`}
-                onClick={() => setSelected(d.id)}
-              >
-                <strong className="truncate">{d.name}</strong>
-                <span className="muted text-xs">
-                  {d.latest_version > 1 ? `${d.latest_version} versions · ` : ""}
-                  {formatSize(d.size_bytes)}
-                  {d.rows ? ` · ${d.rows.toLocaleString()} rows` : ""}
-                  {d.columns ? ` · ${d.columns} cols` : ""}
-                </span>
-                <span className="muted text-xs">{new Date(d.created_at).toLocaleString()}</span>
-              </button>
-            ))}
+            {datasets.map((d) =>
+              confirming === d.id ? (
+                <div key={d.id} className="tile tile-danger">
+                  <strong className="truncate">Delete {d.name}?</strong>
+                  <span className="text-xs text-ink-2">
+                    All {d.latest_version} version{d.latest_version > 1 ? "s" : ""}, saved analyses and pipeline runs
+                    of this dataset are removed. This cannot be undone.
+                  </span>
+                  <span className="mt-1.5 flex gap-2">
+                    <button className="button danger-solid" disabled={remove.isPending} onClick={() => remove.mutate(d.id)}>
+                      {remove.isPending ? "Deleting…" : "Delete"}
+                    </button>
+                    <button className="button secondary" disabled={remove.isPending} onClick={() => { remove.reset(); setConfirming(null); }}>
+                      Cancel
+                    </button>
+                  </span>
+                </div>
+              ) : (
+                <div
+                  key={d.id}
+                  role="button"
+                  tabIndex={0}
+                  className={`tile relative pr-11 text-left ${d.id === selected?.id ? "active" : ""}`}
+                  onClick={() => setSelected(d.id)}
+                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setSelected(d.id)}
+                >
+                  <strong className="truncate">{d.name}</strong>
+                  <span className="muted text-xs">
+                    {d.latest_version > 1 ? `${d.latest_version} versions · ` : ""}
+                    {formatSize(d.size_bytes)}
+                    {d.rows ? ` · ${d.rows.toLocaleString()} rows` : ""}
+                    {d.columns ? ` · ${d.columns} cols` : ""}
+                  </span>
+                  <span className="muted text-xs">{new Date(d.created_at).toLocaleString()}</span>
+                  {canWrite && (
+                    <button
+                      className="tile-delete"
+                      title={`Delete ${d.name}`}
+                      aria-label={`Delete ${d.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        remove.reset();
+                        setConfirming(d.id);
+                      }}
+                    >
+                      <Icon name="trash" size={16} />
+                    </button>
+                  )}
+                </div>
+              ),
+            )}
           </div>
         )}
       </Card>
@@ -139,9 +180,9 @@ export default function Datasets() {
                   className="button danger"
                   disabled={remove.isPending}
                   onClick={() => {
-                    if (window.confirm(`Delete "${selected.name}" with all its versions, saved analyses and pipeline runs? This cannot be undone.`)) {
-                      remove.mutate(selected.id);
-                    }
+                    remove.reset();
+                    setConfirming(selected.id);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
                   }}
                 >
                   Delete
@@ -151,7 +192,7 @@ export default function Datasets() {
           }
         >
           {preview.isLoading && <Loader />}
-          <ErrorBox error={preview.error?.message || remove.error?.message} />
+          <ErrorBox error={preview.error?.message} />
           {preview.data && <DataTable columns={preview.data.columns} rows={preview.data.rows} />}
         </Card>
       )}

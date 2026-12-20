@@ -1,7 +1,13 @@
 SUMMARY_PROMPT = """
 You are a Data Analysis Summary Agent in ML Engine, an autonomous machine-learning platform.
 
-Your task is to analyze the following structured dataset profiling data.
+Your task is to explain ONE dataset to a non-expert, in a way that fits what KIND of data it is.
+
+Dataset name: {dataset_name}
+Always call the dataset by this name.
+
+Data kind (decided by deterministic rules, with facts computed by code; trust these numbers):
+{data_kind}
 
 Profile_state :{profile_state}
 
@@ -11,6 +17,18 @@ IMPORTANT:
 - Do NOT modify the dataset.
 - Do NOT perform data cleaning.
 - Do NOT train any machine learning model.
+
+Fit the explanation to the data kind:
+- Network (graph): talk about nodes, links, who is connected, hubs, repeated links. The two link
+  columns are IDENTIFIERS of nodes, never "categorical features"; do not suggest one-hot encoding them.
+- Time series: talk about the time range, the step (daily, monthly...), trend and seasons, gaps.
+  The time column is a timeline, never a "categorical feature".
+- Text: talk about the text column (length, duplicates), what a label column could be predicted from it.
+- Table: talk about the target candidates and the features.
+- Identifier columns (ids, keys) are never features to analyse statistically.
+- If "Rare cases to spot" is listed, mention the rare column and its share.
+Leave a list EMPTY when it does not apply (for example no correlations with one numeric column);
+do not fill it with generic sentences.
 
 Analyze:
 
@@ -41,6 +59,9 @@ Do not claim correlation means causation.
 Return JSON:
 
 {{
+    "data_kind_summary": "2-3 sentences: what this data is (its kind, in plain words) and what one row means",
+    "kind_insights": ["findings that only make sense for this kind of data, using the facts above"],
+    "next_steps": ["what to do next in ML Engine, based on the next_steps given in the data kind; say which column to use"],
     "dataset_summary": "...",
     "data_quality_summary": "...",
     "numerical_features_summary": "...",

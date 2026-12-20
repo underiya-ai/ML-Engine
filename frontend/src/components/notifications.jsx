@@ -1,27 +1,34 @@
-import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
-import { Icon } from "./icons";
 import { useAppStore } from "../store";
+import { Badge, Empty, ErrorBox, Loader } from "./ui";
 
-const ICON = { run_completed: "✔", run_failed: "✖", approval_needed: "⏸", run_cancelled: "■" };
+const KIND = {
+  approval_needed: { label: "Needs approval", tone: "amber" },
+  run_completed: { label: "Finished", tone: "aqua" },
+  run_failed: { label: "Failed", tone: "violet" },
+  run_cancelled: { label: "Cancelled", tone: "neutral" },
+};
 
 /** In-app notifications (run finished / failed / needs approval), newest first. */
-export function NotificationBell() {
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
+export function useNotifications() {
   const organizationId = useAppStore((s) => s.organizationId);
-  const workspaceId = useAppStore((s) => s.workspaceId);
-  const setWorkspace = useAppStore((s) => s.setWorkspace);
-  const [open, setOpen] = useState(false);
-
-  const list = useQuery({
+  return useQuery({
     queryKey: ["notifications", organizationId],
     queryFn: api.notifications,
     enabled: !!organizationId,
     refetchInterval: 15000,
   });
+}
+
+/** The Notifications tab of the Approvals section. `onApproval` opens the waiting approvals. */
+export function NotificationList({ onApproval }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const workspaceId = useAppStore((s) => s.workspaceId);
+  const setWorkspace = useAppStore((s) => s.setWorkspace);
+  const list = useNotifications();
   const read = useMutation({
     mutationFn: (ids) => api.markNotificationsRead(ids),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notifications"] }),
@@ -29,54 +36,51 @@ export function NotificationBell() {
   const unread = list.data?.unread || 0;
   const items = list.data?.items || [];
 
-  const go = (n) => {
+  const open = (n) => {
     if (!n.read_at) read.mutate([n.id]);
-    setOpen(false);
     if (n.workspace_id && n.workspace_id !== workspaceId) setWorkspace(n.workspace_id);
-    navigate(n.kind === "approval_needed" ? "/approvals" : "/pipeline");
+    if (n.kind === "approval_needed") onApproval();
+    else navigate("/pipeline");
   };
 
+  if (list.isLoading) return <Loader />;
   return (
-    <div className="relative">
-      <button
-        className="nav-link w-full border-0 bg-transparent text-left"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-      >
-        <Icon name="bell" />
-        <span className="flex-1">Notifications</span>
-        {unread > 0 && (
-          <span className="nav-count" aria-label={`${unread} unread`}>
-            {unread}
-          </span>
-        )}
-      </button>
-      {open && (
-        <div className="bell-panel">
-          <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2 text-xs">
-            <strong>Notifications</strong>
+    <>
+      <ErrorBox error={list.error?.message} />
+      {!items.length && <Empty>No notifications yet. They appear when a run needs you, finishes or fails.</Empty>}
+      {items.length > 0 && (
+        <div className="table-wrap">
+          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2 text-sm">
+            <span className="muted">{unread ? `${unread} unread` : "All read"}</span>
             {unread > 0 && (
-              <button className="link" onClick={() => read.mutate(null)}>
+              <button className="link-button" onClick={() => read.mutate(null)}>
                 Mark all read
               </button>
             )}
           </div>
-          {!items.length && <p className="muted m-0 px-3 py-3 text-sm">Nothing yet.</p>}
-          {items.map((n) => (
-            <button
-              key={n.id}
-              onClick={() => go(n)}
-              className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm hover:bg-slate-50 ${
-                n.read_at ? "text-slate-500" : "font-medium"
-              }`}
-            >
-              <span className="mr-1.5">{ICON[n.kind] || "•"}</span>
-              {n.message}
-              <span className="block text-xs font-normal text-slate-400">{new Date(n.created_at).toLocaleString()}</span>
-            </button>
-          ))}
+          <ul className="m-0 list-none p-0">
+            {items.map((n) => (
+              <li key={n.id} className="border-b border-slate-100 last:border-0">
+                <button
+                  onClick={() => open(n)}
+                  className="flex w-full items-center gap-3 bg-transparent px-4 py-3 text-left hover:bg-slate-50"
+                >
+                  <span
+                    className={`size-2 flex-none rounded-full ${n.read_at ? "bg-transparent" : "bg-brand-500"}`}
+                    aria-label={n.read_at ? undefined : "unread"}
+                  />
+                  <Badge tone={KIND[n.kind]?.tone || "neutral"}>{KIND[n.kind]?.label || n.kind}</Badge>
+                  <span className={`flex-1 text-sm ${n.read_at ? "text-slate-500" : "font-medium text-ink"}`}>
+                    {n.message}
+                  </span>
+                  <span className="text-xs text-slate-400">{new Date(n.created_at).toLocaleString()}</span>
+                  <span className="text-sm text-brand-700">{n.kind === "approval_needed" ? "Review →" : "Open run →"}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
-    </div>
+    </>
   );
 }

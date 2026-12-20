@@ -84,9 +84,11 @@ finally {
 
 # --- update backend\.env (UTF-8 without BOM) -------------------------------
 $lines = @()
-if (Test-Path $EnvFile) { $lines = Get-Content $EnvFile -Encoding UTF8 }
-$hasSecret = $lines | Where-Object { $_ -match '^\s*SECRET_KEY\s*=' }
-$lines = $lines | Where-Object { $_ -notmatch '^\s*DATABASE_URL\s*=' }
+if (Test-Path $EnvFile) { $lines = @(Get-Content $EnvFile -Encoding UTF8) }
+# @(...) keeps these arrays: with no match PowerShell returns $null, and "$null += 'x'" makes a string,
+# which glued SECRET_KEY onto the DATABASE_URL line
+$hasSecret = @($lines | Where-Object { $_ -match '^\s*SECRET_KEY\s*=' }).Count -gt 0
+$lines = @($lines | Where-Object { $_ -notmatch '^\s*DATABASE_URL\s*=' })
 $lines += "DATABASE_URL=postgresql+psycopg://${AppUser}:${appPassword}@${PgHost}:${PgPort}/${DbName}"
 if (-not $hasSecret) { $lines += "SECRET_KEY=$(New-RandomString 64)" }
 [IO.File]::WriteAllLines($EnvFile, [string[]]$lines, (New-Object Text.UTF8Encoding $false))

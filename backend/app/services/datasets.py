@@ -10,9 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import BadRequest, NotFound
+from app.core.errors import BadRequest, Conflict, NotFound
 from app.core.json_utils import to_jsonable
-from app.models import Dataset, DatasetVersion, Workflow
+from app.models import Dataset, DatasetVersion, Job, Workflow
 from app.repositories.tenant import DatasetRepository, DatasetVersionRepository, TenantContext
 from app.services import audit, versions
 from app.services.storage import dataset_prefix, get_storage, workflow_prefix
@@ -107,6 +107,11 @@ def get_version(db: Session, ctx: TenantContext, dataset: Dataset, number: int |
 
 
 def delete(db: Session, ctx: TenantContext, dataset: Dataset, ip: str | None) -> None:
+    busy = db.scalar(select(Job.id).join(Workflow, Workflow.id == Job.workflow_id)
+                     .where(Workflow.dataset_id == dataset.id, Job.status.in_(("queued", "running"))).limit(1))
+    if busy:
+        raise Conflict("A pipeline on this dataset is still running. Stop it first, then delete the dataset.",
+                       code="dataset_in_use")
     # Phase 1 workflows kept their files under the workflows/ prefix: clean those up too
     legacy_workflow_ids = db.scalars(select(Workflow.id).where(Workflow.dataset_id == dataset.id)).all()
 

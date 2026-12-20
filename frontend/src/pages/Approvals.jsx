@@ -6,9 +6,11 @@ import { useCan } from "../hooks";
 import { useAppStore } from "../store";
 import { Badge, Card, Empty, ErrorBox, JsonView, Loader, PageHeader, Tabs } from "../components/ui";
 import { ApprovalPanel, KIND_LABEL, STATUS_TONE } from "../components/approvals";
+import { NotificationList, useNotifications } from "../components/notifications";
 
 // Approval Center: every question any workflow of this workspace is waiting on, plus the
-// history of decisions (who decided what, when, and whether the plan was edited).
+// history of decisions (who decided what, when, and whether the plan was edited), and the
+// notifications (a run needs you, finished or failed).
 
 const FILTERS = [
   { id: "pending", label: "Waiting for you" },
@@ -21,27 +23,32 @@ const FILTERS = [
 const when = (iso) => (iso ? new Date(iso).toLocaleString() : "—");
 
 export default function Approvals() {
-  const [filter, setFilter] = useState("pending");
+  const [filter, setFilter] = useState(() => new URLSearchParams(window.location.search).get("tab") || "pending");
   const [openId, setOpenId] = useState(null);
   const workspaceId = useAppStore((s) => s.workspaceId);
 
+  const notes = filter === "notifications";
   const list = useQuery({
     queryKey: ["approvals", workspaceId, filter],
     queryFn: () => api.listApprovals(filter),
+    enabled: !notes,
     refetchInterval: filter === "pending" ? 15000 : false,
   });
-  const items = list.data?.items || [];
+  const items = notes ? [] : list.data?.items || [];
+  const unread = useNotifications().data?.unread || 0;
+  const tabs = [...FILTERS, { id: "notifications", label: "Notifications", ...(unread ? { count: unread } : {}) }];
 
   return (
     <>
       <PageHeader
         title="Approvals"
-        subtitle="The pipeline pauses here before it changes your data or starts training. Approve the plan, edit it, or reject it to stop the run."
+        subtitle="The pipeline pauses here before it changes your data or starts training. Approve the plan, edit it, or reject it to stop the run. Notifications about your runs are in the last tab."
       />
-      <Tabs tabs={FILTERS} active={filter} onChange={(f) => (setFilter(f), setOpenId(null))} />
-      <ErrorBox error={list.error?.message} />
-      {list.isLoading && <Loader />}
-      {!list.isLoading && !items.length && (
+      <Tabs tabs={tabs} active={filter} onChange={(f) => (setFilter(f), setOpenId(null))} />
+      {notes && <NotificationList onApproval={() => setFilter("pending")} />}
+      <ErrorBox error={notes ? null : list.error?.message} />
+      {!notes && list.isLoading && <Loader />}
+      {!notes && !list.isLoading && !items.length && (
         <Empty>{filter === "pending" ? "Nothing is waiting for a decision." : "No approvals here yet."}</Empty>
       )}
 

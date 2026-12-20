@@ -14,6 +14,62 @@ import { GraphFindings } from "./graphFindings";
 const LEVEL_TONE = { simple: "aqua", moderate: "amber", complex: "violet" };
 const STATUS_TONE = { trained: "aqua", training: "blue", pending: "neutral", failed: "violet", stopped: "amber" };
 
+// Remote GPU run steps (model_candidates.details.remote.progress.phase), in plain words.
+const GPU_PHASE = {
+  uploading: "Uploading the training data",
+  preparing: "Kaggle is preparing the data",
+  starting: "Starting a GPU",
+  queued: "Waiting for a free GPU (Kaggle queue)",
+  running: "Training on the GPU",
+  downloading: "Downloading the trained model",
+};
+
+const elapsed = (since) => {
+  if (!since) return "";
+  const s = Math.max(0, Math.round(Date.now() / 1000 - since));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
+};
+
+// Re-renders every second while something is live, so elapsed times keep moving between polls.
+function useTicker(active) {
+  const [, setNow] = useState(0);
+  useEffect(() => {
+    if (!active) return undefined;
+    const id = setInterval(() => setNow((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, [active]);
+}
+
+function StatusCell({ row }) {
+  const progress = row.details?.remote?.progress;
+  if (row.status === "training" && progress) {
+    return (
+      <div className="flex flex-col gap-1">
+        <span className="gpu-live" title="Running on the approver's Kaggle GPU. The status is checked every few seconds.">
+          <span className="live-dot" /> Training on Kaggle GPU
+        </span>
+        <span className="text-xs text-ink-2">
+          {GPU_PHASE[progress.phase] || progress.phase}
+          {progress.since ? ` · ${elapsed(progress.since)}` : ""}
+        </span>
+        {progress.started_at && progress.phase !== "starting" && (
+          <span className="text-xs text-ink-2">Total {elapsed(progress.started_at)}</span>
+        )}
+      </div>
+    );
+  }
+  if (row.status === "training") {
+    return (
+      <Badge tone="blue">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="live-dot" /> training
+        </span>
+      </Badge>
+    );
+  }
+  return <Badge tone={STATUS_TONE[row.status]}>{row.status}</Badge>;
+}
+
 const seconds = (s) => (s == null ? "-" : s < 90 ? `${Math.round(s)} s` : `${(s / 60).toFixed(1)} min`);
 const score = (v) => (v == null ? "-" : Number(v).toFixed(4));
 
@@ -347,6 +403,7 @@ export function Leaderboard({ rows, live, runId }) {
   const lower = rows.find((r) => r.metric)?.lower_is_better;
   const basis = forecasting ? "backtest" : anomaly ? "measured" : "cross-validated";
   const stabilityOnly = metric === "stability";
+  useTicker(live && rows.some((r) => r.status === "training"));
   return (
     <>
       <h3>
@@ -374,10 +431,15 @@ export function Leaderboard({ rows, live, runId }) {
                 <td>{r.rank ?? "-"}</td>
                 <td>
                   <strong>{r.label}</strong>
+                  {r.params?.where === "kaggle" && (
+                    <div title="Trained on the approver's Kaggle GPU; every score here was computed on this server, on data Kaggle never saw">
+                      <Badge tone="violet">Kaggle GPU{r.params.device && r.params.device !== "unknown" ? ` · ${r.params.device}` : ""} · re-scored here</Badge>
+                    </div>
+                  )}
                   {r.reason && <div className="muted text-xs">{r.reason}</div>}
                 </td>
                 <td>
-                  <Badge tone={STATUS_TONE[r.status]}>{r.status}</Badge>
+                  <StatusCell row={r} />
                 </td>
                 <td>{score(r.cv_mean)}</td>
                 <td className="text-ink-2">{score(r.cv_std)}</td>

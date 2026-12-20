@@ -125,14 +125,16 @@ def make_node_task(g: Graph, structural: pd.DataFrame, attributes: pd.DataFrame 
         for c in numeric_attrs:
             X[c] = pd.to_numeric(attributes[c], errors="coerce").astype("float64")
         for c in categorical_attrs:
-            X[c] = attributes[c].where(attributes[c].notna(), None).astype(object)
+            X[c] = attributes[c].astype(object).where(attributes[c].notna(), None)
         means = F.neighbour_mean(adj, X[numeric_attrs]) if numeric_attrs else pd.DataFrame(index=X.index)
         X = pd.concat([X, means], axis=1)
         numeric += [*numeric_attrs, *means.columns]
         categorical += categorical_attrs
     classes = None
     if task == NODE_CLS:
-        text = labels.where(labels.notna(), None).map(lambda v: None if v is None else str(v))
+        # pd.isna, not `is None`: on a float column where(..., None) gives NaN back, and str(NaN)
+        # would turn every unlabelled node into a class called 'nan'
+        text = labels.map(lambda v: None if pd.isna(v) else str(v)).astype(object)
         counts = text.value_counts()
         rare = counts[counts < MIN_PER_CLASS].index.tolist()
         if rare:
@@ -307,8 +309,11 @@ class GraphRunner:
     """Baselines / heuristics first (fast), then feature models (shared Trainer), then GNNs."""
 
     def __init__(self, task, kind: str, plan: TrainingPlan, n_jobs: int, on_event: Callable[..., None],
-                 on_result: Callable[[Result], None], should_stop: Callable[[], str | None]):
+                 on_result: Callable[[Result], None], should_stop: Callable[[], str | None],
+                 remote: dict[str, Callable[[float], tuple]] | None = None):
+        """remote: model key -> fit function on a remote GPU (seconds -> (fit, info)), Phase 7R."""
         self.task, self.kind, self.plan, self.n_jobs = task, kind, plan, n_jobs
+        self.remote = remote or {}
         self.on_event, self.on_result, self.should_stop = on_event, on_result, should_stop
         self.results = {a: Result(a) for a in plan.algorithms}
 
@@ -369,15 +374,23 @@ class GraphRunner:
                 self.on_result(result)
                 continue
             started = time.perf_counter()
-            self.on_event(f"{ALGORITHMS[key].label}: training (up to {left / (len(gnns) - i):.0f}s)")
+            share = left / (len(gnns) - i)
+            info = None
             try:
-                fit = self._gnn(key, time.monotonic() + left / (len(gnns) - i))
+                if key in self.remote:
+                    self.on_event(f"{ALGORITHMS[key].label}: training on a remote GPU")
+                    fit, info = self.remote[key](share)
+                else:
+                    self.on_event(f"{ALGORITHMS[key].label}: training (up to {share:.0f}s)")
+                    fit = self._gnn(key, time.monotonic() + share)
             except JobStopped:
                 raise
             except Exception as exc:  # noqa: BLE001
                 self._fail(result, exc, time.perf_counter() - started)
                 continue
             result.params = {"epochs": fit.epochs, **{k: fit.params[k] for k in ("hidden", "lr", "dropout")}}
+            if info:
+                result.params.update(where=info["where"], device=info["device"])
             self._done(result, fit.val_score, None, time.perf_counter() - started, trials=1)
         return self.results
 
@@ -409,8 +422,9 @@ def link_report(y: np.ndarray, scores: np.ndarray) -> dict:
     return out
 
 
-def evaluate_node(task: NodeTask, algorithm: str, params: dict, metric: str, n_jobs: int, check):
+def evaluate_node(task: NodeTask, algorithm: str, params: dict, metric: str, n_jobs: int, check, trained_gnn=None):
     """Fit on the training nodes, holdout report, and a prediction for every node.
+    trained_gnn: () -> (fit, X) for a GNN trained on a remote GPU (its weights, not a refit).
     Returns (report, predictions, probabilities | None, fitted object)."""
     algo = ALGORITHMS[algorithm]
     classification = task.problem == "classification"
@@ -428,13 +442,16 @@ def evaluate_node(task: NodeTask, algorithm: str, params: dict, metric: str, n_j
         pred, proba = propagate(task.adj, task.y, task.train_idx, classification, n_classes)
         fixed = FixedPredictor(pred, proba)
         return M.holdout_report(task.problem, fixed, X_test, y_test, task.classes), pred, proba, None
-    fit, X = fit_node_gnn(task, algorithm, metric, time.monotonic() + EVAL_GNN_SECONDS, check, n_jobs)
+    if trained_gnn is not None:
+        fit, X = trained_gnn()
+    else:
+        fit, X = fit_node_gnn(task, algorithm, metric, time.monotonic() + EVAL_GNN_SECONDS, check, n_jobs)
     out = gnn.predict_node(fit, X, task.adj, classification)
     pred, proba = (out.argmax(axis=1), out) if classification else (out, None)
     return M.holdout_report(task.problem, FixedPredictor(pred, proba), X_test, y_test, task.classes), pred, proba, fit
 
 
-def evaluate_link(task: LinkTask, algorithm: str, params: dict, metric: str, n_jobs: int, check):
+def evaluate_link(task: LinkTask, algorithm: str, params: dict, metric: str, n_jobs: int, check, trained_gnn=None):
     """Test report and what serving needs: ('heuristic', name) | ('pair_model', pipe) | ('gnn', fit)."""
     algo = ALGORITHMS[algorithm]
     if algo.kind == "heuristic":
@@ -445,6 +462,9 @@ def evaluate_link(task: LinkTask, algorithm: str, params: dict, metric: str, n_j
                          ("model", algo.build("classification", params, task.seed, n_jobs, 2))])
         pipe.fit(task.X_val, task.val_y)
         return link_report(task.test_y, pipe.predict_proba(task.X_test)[:, 1]), ("pair_model", pipe)
-    fit, X = fit_link_gnn(task, metric, time.monotonic() + EVAL_GNN_SECONDS, check, n_jobs)
+    if trained_gnn is not None:
+        fit, X = trained_gnn()
+    else:
+        fit, X = fit_link_gnn(task, metric, time.monotonic() + EVAL_GNN_SECONDS, check, n_jobs)
     emb = gnn.embeddings(fit, X, task.adj_train)
     return link_report(task.test_y, dot_scores(emb, task.test_pairs)), ("gnn", fit)

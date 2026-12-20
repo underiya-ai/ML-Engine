@@ -24,9 +24,12 @@ from app.core.json_utils import to_jsonable
 from app.jobs import events, signals
 from app.ml import evaluate as ml_eval, metrics as M
 from app.ml.graph import bundle as gbundle, communities as C, features as F, gnn, layout, nodes as N
+from app.ml.graph import remote as GR
 from app.ml.graph import train as GT
 from app.ml.graph.models import ALGORITHMS
 from app.ml.train import Result, TrainingPlan
+from app.services.remote_gpu import access as remote_access
+from app.services.remote_gpu.provider import get_provider
 from app.services.storage import get_storage
 from app.services.tabular_io import write_table
 
@@ -75,6 +78,48 @@ def link_inputs(state, step: str) -> GT.LinkTask:
     return GT.make_link_task(g, context.seed(state), on_event=_events(state, step))
 
 
+def remote_keys(plan: dict, models: list[str]) -> list[str]:
+    where = plan.get("where") or {}
+    return [m for m in models if where.get(m) == "kaggle" and ALGORITHMS[m].kind == "gnn"]
+
+
+def _remote_root(state) -> Path:
+    return context.output_dir(state) / "gpu"
+
+
+class _Details:
+    """model_candidates.details per model, merged on write (the remote state lives in details.remote)."""
+
+    def __init__(self, state):
+        self.state = state
+        self.values = {c.algorithm: dict(c.details or {}) for c in shared.candidates(state)}
+
+    def remote(self, key: str) -> dict:
+        return dict(self.values.get(key, {}).get("remote") or {})
+
+    def save_remote(self, key: str, value: dict) -> None:
+        merged = {**self.values.get(key, {}), "remote": to_jsonable(value)}
+        self.values[key] = merged
+        live = (value.get("job") or {}).get("phase") and not value.get("result")
+        shared._upsert(self.state, key, details=merged, **({"status": "training"} if live else {}))
+
+
+def _remote_fits(state, task, link: bool, keys: list[str], metric: str) -> dict:
+    """Model key -> fit function on the approver's own Kaggle account (Phase 7R)."""
+    if not keys:
+        return {}
+    if not remote_access.workspace_allows(state):
+        raise RuntimeError(remote_access.REMOTE_OFF + " Retry after it is on, or start a new run on CPU.")
+    creds = remote_access.approver_credentials(state, "graph_training_plan")
+    details = _Details(state)
+    ctx = GR.RemoteContext(provider=get_provider(), creds=creds, root=_remote_root(state),
+                           run_id=state.workflow_id.replace("-", "")[:8], load_state=details.remote,
+                           save_state=details.save_remote, on_event=_events(state, "graph_training"),
+                           should_stop=_stop(state))
+    kind = "link" if link else "node"
+    return {key: (lambda seconds, key=key: GR.train(ctx, task, kind, key, metric, seconds)) for key in keys}
+
+
 def graph_training(state) -> dict:
     plan = context.training_plan(state)
     metric = plan["metric"]
@@ -99,8 +144,10 @@ def graph_training(state) -> dict:
                            cv_std=result.best_std, baseline_score=M.to_display(metric, result.baseline),
                            params=result.params, trials=result.trials, fit_seconds=round(result.seconds, 2))
 
+        remote = _remote_fits(state, task, link, remote_keys(plan, todo), metric)
         runner = GT.GraphRunner(task, "link" if link else "node", TrainingPlan(todo, metric, GT.FOLDS, budget),
-                                context.n_jobs(), _events(state, "graph_training"), on_result, _stop(state))
+                                context.n_jobs(), _events(state, "graph_training"), on_result, _stop(state),
+                                remote=remote)
         results = runner.run() if todo else {}
         rows = shared.candidates(state)
         summary = {"metric": metric, "problem_type": f"graph_{context.graph_task(state)}",
@@ -112,6 +159,7 @@ def graph_training(state) -> dict:
                    "rows_train": len(task.val_pairs) if link else len(task.train_idx),
                    "rows_test": len(task.test_pairs) if link else len(task.test_idx),
                    "kept_from_earlier_attempt": sorted(earlier), "ran_now": sorted(results), "notes": task.notes,
+                   "remote": sorted(remote),
                    "modality": "graph"}
         if not summary["trained"]:
             raise RuntimeError("No graph model could be trained: " + "; ".join(
@@ -165,12 +213,14 @@ def _evaluate_nodes(state, metric: str):
     for rank, candidate in enumerate(_ranked(state, metric), start=1):
         signals.check(state.workflow_id)
         algo = ALGORITHMS[candidate.algorithm]
-        report, pred, proba, fitted = GT.evaluate_node(task, candidate.algorithm, candidate.params or {}, metric,
-                                                       context.n_jobs(), _stop(state))
+        remote = _remote_result(candidate)
+        report, pred, proba, fitted = GT.evaluate_node(
+            task, candidate.algorithm, candidate.params or {}, metric, context.n_jobs(), _stop(state),
+            trained_gnn=_trained(state, task, "node", candidate.algorithm, metric, remote))
         path = gbundle.save_node(algorithm=candidate.algorithm, task=task.task, target=review["label_column"],
                                  classes=task.classes, nodes=task.g.nodes, pred=pred, proba=proba, known=labels,
                                  metric=metric, directory=model_dir)
-        details = {}
+        details = {k: v for k, v in (candidate.details or {}).items() if k == "remote"}
         if algo.kind == "gnn":
             details["gnn"] = {"epochs": fitted.epochs, "validation_curve": fitted.history[-50:]}
         if rank == 1:
@@ -192,6 +242,19 @@ def _evaluate_nodes(state, metric: str):
     return _common(state, metric, leaderboard, task.task, task.notes, findings, importance, classes), artifacts
 
 
+def _remote_result(candidate) -> dict | None:
+    if ALGORITHMS[candidate.algorithm].kind != "gnn":
+        return None
+    return ((candidate.details or {}).get("remote") or {}).get("result")
+
+
+def _trained(state, task, kind: str, key: str, metric: str, remote: dict | None):
+    """A GNN trained on a remote GPU is evaluated with its downloaded weights, never retrained here."""
+    if not remote:
+        return None
+    return lambda: GR.load_fit(task, kind, key, metric, remote, _remote_root(state))
+
+
 def _confidence(proba, pred, i):
     return None if proba is None else round(float(proba[i].max()), 4)
 
@@ -206,7 +269,7 @@ def _nodes_version(state, task: GT.NodeTask, communities, labels, best) -> tuple
         if column in X:
             out[column] = np.round(X[column].to_numpy(dtype=float), 6)
     out["community"] = communities
-    known = labels.where(labels.notna(), None)
+    known = labels.astype(object).where(labels.notna(), None)    # object first: None must not turn back into NaN
     out["known_label"] = known.map(lambda v: None if v is None else str(v)).to_numpy() if classification else \
         pd.to_numeric(known, errors="coerce").to_numpy()
     out["predicted_label"] = [task.classes[int(p)] for p in pred] if classification else np.round(pred, 6)
@@ -252,8 +315,9 @@ def _evaluate_links(state, metric: str):
     for rank, candidate in enumerate(_ranked(state, metric), start=1):
         signals.check(state.workflow_id)
         algo = ALGORITHMS[candidate.algorithm]
-        report, (kind, fitted) = GT.evaluate_link(task, candidate.algorithm, candidate.params or {}, metric,
-                                                  context.n_jobs(), _stop(state))
+        report, (kind, fitted) = GT.evaluate_link(
+            task, candidate.algorithm, candidate.params or {}, metric, context.n_jobs(), _stop(state),
+            trained_gnn=_trained(state, task, "link", candidate.algorithm, metric, _remote_result(candidate)))
         if kind == "heuristic":
             scorer = {"type": "heuristic", "name": fitted}
         else:

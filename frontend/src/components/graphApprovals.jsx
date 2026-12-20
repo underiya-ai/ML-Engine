@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { api } from "../api";
 import { Badge, Card } from "./ui";
 import { Source } from "./tsApprovals";
 
@@ -238,11 +241,21 @@ export function GraphTrainingEditor({ payload, decide, footer }) {
   const [models, setModels] = useState(() => new Set(payload.models || []));
   const [metric, setMetric] = useState(payload.metric);
   const [budget, setBudget] = useState(payload.budget_minutes);
+  // Phase 7R: where each neural network trains (this server's CPU or the approver's Kaggle GPU)
+  const remote = payload.remote || {};
+  const [where, setWhere] = useState(payload.where || {});
+  const [consent, setConsent] = useState(false);
+  const connections = useQuery({ queryKey: ["connections"], queryFn: api.connections, enabled: !!remote.capable?.length });
+  const kaggle = connections.data?.find((c) => c.provider === "kaggle");
   useEffect(() => {
     setModels(new Set(payload.models || []));
     setMetric(payload.metric);
     setBudget(payload.budget_minutes);
+    setWhere(payload.where || {});
+    setConsent(false);
   }, [payload]);
+  const onKaggle = [...models].filter((m) => where[m] === "kaggle");
+  const remoteReady = remote.workspace_enabled && kaggle?.connected;
   const total = useMemo(() => options.filter((m) => models.has(m.algorithm)).reduce((s, m) => s + (m.estimate_seconds || 0), 0), [options, models]);
   const [low, high] = payload.budget_range || [1, 60];
   const link = payload.problem_type === "link_prediction";
@@ -267,6 +280,7 @@ export function GraphTrainingEditor({ payload, decide, footer }) {
               <th>Type</th>
               <th>Why</th>
               <th>Est. time</th>
+              {remote.capable?.length > 0 && <th>Run on</th>}
             </tr>
           </thead>
           <tbody>
@@ -284,6 +298,27 @@ export function GraphTrainingEditor({ payload, decide, footer }) {
                 </td>
                 <td className="text-ink-2 text-sm">{m.agent_reason || m.reasons?.join("; ") || "-"}</td>
                 <td className="text-ink-2">{m.estimate_seconds < 1 ? "< 1 s" : `~${Math.round(m.estimate_seconds)} s`}</td>
+                {remote.capable?.length > 0 && (
+                  <td>
+                    {remote.capable.includes(m.algorithm) ? (
+                      <select
+                        className="min-w-32"
+                        aria-label={`Where to train ${m.label}`}
+                        value={where[m.algorithm] || "cpu"}
+                        disabled={!models.has(m.algorithm)}
+                        onChange={(e) => setWhere({ ...where, [m.algorithm]: e.target.value })}
+                      >
+                        <option value="cpu">CPU</option>
+                        <option value="kaggle" disabled={!remoteReady}>
+                          Kaggle GPU{remoteReady ? "" : " (off)"}
+                        </option>
+                      </select>
+                    ) : (
+                      <span className="text-ink-2 text-sm">CPU</span>
+                    )}
+                    {remote.suggested?.includes(m.algorithm) && where[m.algorithm] !== "kaggle" && <div className="text-xs text-brand-700">GPU suggested: slow on CPU</div>}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
@@ -307,8 +342,37 @@ export function GraphTrainingEditor({ payload, decide, footer }) {
           <input type="number" min={low} max={high} value={budget ?? ""} onChange={(e) => setBudget(Number(e.target.value))} />
         </label>
       </div>
+      {remote.capable?.length > 0 && !remoteReady && (
+        <p className="muted mt-2 text-sm">
+          Free GPU:{" "}
+          {!remote.workspace_enabled
+            ? "an admin can turn on Remote GPU under the workspace name."
+            : <>connect your own Kaggle account on the <Link className="link" to="/accounts">Free GPU</Link> page.</>}
+        </p>
+      )}
+      {onKaggle.length > 0 && (
+        <label className="consent-box">
+          <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+          <span>
+            Upload the training part of this graph to a <strong>private</strong> dataset in my Kaggle account ({kaggle?.username}) and train there.{" "}
+            <span className="text-ink-2">{remote.note}</span>
+          </span>
+        </label>
+      )}
       {payload.notes?.length > 0 && <p className="muted text-sm">{payload.notes.join(" · ")}</p>}
-      {footer("Start training", () => decide({ action: "approve", plan: { models: [...models], metric, budget_minutes: budget } }), `${models.size} model(s) · ${budget} min`)}
+      {footer(
+        "Start training",
+        () =>
+          decide({
+            action: "approve",
+            plan: {
+              models: [...models], metric, budget_minutes: budget,
+              where: Object.fromEntries(onKaggle.map((m) => [m, "kaggle"])),
+              remote_consent: onKaggle.length > 0 && consent,
+            },
+          }),
+        `${models.size} model(s) · ${budget} min${onKaggle.length ? ` · ${onKaggle.length} on Kaggle GPU` : ""}`,
+      )}
     </Card>
   );
 }

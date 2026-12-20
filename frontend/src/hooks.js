@@ -49,11 +49,13 @@ export function useDatasets() {
   });
   const datasets = query.data?.items ?? [];
 
+  // Only once the list is up to date: right after an upload the new dataset is selected while the
+  // old list is still shown, and resetting then would jump back to the first dataset
   useEffect(() => {
-    if (query.isSuccess && !datasets.some((d) => d.id === selectedId)) {
+    if (query.isSuccess && !query.isFetching && !datasets.some((d) => d.id === selectedId)) {
       setSelected(datasets[0]?.id ?? null);
     }
-  }, [query.isSuccess, datasets, selectedId, setSelected]);
+  }, [query.isSuccess, query.isFetching, datasets, selectedId, setSelected]);
 
   const selected = datasets.find((d) => d.id === selectedId) || null;
   return { ...query, datasets, selected, setSelected };

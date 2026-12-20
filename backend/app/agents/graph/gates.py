@@ -13,6 +13,7 @@ import pandas as pd
 from app.agents.graph import context
 from app.agents.graph.profiler import TABLE_MIN_UNIQUE, column_kind, id_column_ok, label_candidate
 from app.agents.tabular import training_support as support
+from app.services.remote_gpu import access as remote_access
 from app.agents.tabular.context import output
 from app.ml.graph import nodes as N
 from app.ml.graph.build import node_keys
@@ -210,11 +211,26 @@ def _selection(state) -> tuple[dict, dict]:
     return output(state, "graph_model_selection"), context.evidence(state, "graph_model_selection")
 
 
+REMOTE_SUGGEST_SECONDS = 300     # suggest the remote GPU when the CPU estimate is longer than this
+WHERE = ("cpu", "kaggle")
+
+
 def proposed_training(state) -> dict:
     out, evidence = _selection(state)
     return {"models": [m["algorithm"] for m in out.get("models", [])],
             "metric": out.get("metric") or evidence.get("default_metric"),
-            "budget_minutes": support.DEFAULT_BUDGET_MINUTES}
+            "budget_minutes": support.DEFAULT_BUDGET_MINUTES, "where": {}, "remote_consent": False}
+
+
+def _remote_payload(evidence: dict, enabled: bool) -> dict:
+    gnns = [s for s in evidence.get("shortlist", []) if s["kind"] == "gnn" and not s["unavailable"]]
+    return {"provider": "kaggle", "label": "Kaggle GPU", "workspace_enabled": enabled,
+            "capable": [s["algorithm"] for s in gnns],
+            "suggested": [s["algorithm"] for s in gnns if (s.get("estimate_seconds") or 0) > REMOTE_SUGGEST_SECONDS],
+            "note": "Runs on your own Kaggle account (free GPU quota, about 30 hours a week). Only the training "
+                    "part of the data is uploaded, to a private dataset that is deleted after the run; node ids "
+                    "are replaced by row numbers. The returned model is scored here on data Kaggle never sees.",
+            "off_reason": None if enabled else remote_access.REMOTE_OFF}
 
 
 def training_payload(state) -> dict:
@@ -229,11 +245,37 @@ def training_payload(state) -> dict:
     return {**proposed_training(state), "problem_type": evidence.get("problem_type"), "profile": evidence.get("profile"),
             "selection_reason": out.get("reason"), "model_options": options, "metrics": evidence.get("metrics", []),
             "budget_range": [support.MIN_BUDGET_MINUTES, support.MAX_BUDGET_MINUTES],
-            "notes": evidence.get("notes", [])}
+            "notes": evidence.get("notes", []), "remote": _remote_payload(evidence, remote_access.workspace_allows(state))}
+
+
+def _validate_where(state, plan: dict, shortlist: dict, errors: list) -> None:
+    where = plan.get("where") or {}
+    if not isinstance(where, dict):
+        errors.append({"column": "where", "reason": "where must map a model to 'cpu' or 'kaggle'"})
+        plan["where"] = {}
+        return
+    clean = {}
+    for key, value in where.items():
+        if value not in WHERE:
+            errors.append({"column": f"where.{key}", "reason": "must be 'cpu' or 'kaggle'"})
+        elif key not in plan["models"]:
+            continue                                   # a model that was unticked: ignore its choice
+        elif value == "kaggle" and (shortlist.get(key) or {}).get("kind") != "gnn":
+            errors.append({"column": f"where.{key}", "reason": "only graph neural networks can run on a remote GPU"})
+        elif value == "kaggle":
+            clean[key] = "kaggle"
+    plan["where"] = clean
+    consent = plan.get("remote_consent") is True
+    plan["remote_consent"] = consent and bool(clean)
+    if clean and not consent:
+        errors.append({"column": "remote_consent",
+                       "reason": "tick the box that allows uploading the training data to your Kaggle account"})
+    if clean and not remote_access.workspace_allows(state):
+        errors.append({"column": "where", "reason": remote_access.REMOTE_OFF})
 
 
 def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
-    keys = ("models", "metric", "budget_minutes")
+    keys = ("models", "metric", "budget_minutes", "where", "remote_consent")
     plan = {**proposed_training(state), **{k: v for k, v in (edits or {}).items() if k in keys and v is not None}}
     _, evidence = _selection(state)
     shortlist = {s["algorithm"]: s for s in evidence.get("shortlist", [])}
@@ -255,7 +297,12 @@ def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
             not support.MIN_BUDGET_MINUTES <= budget <= support.MAX_BUDGET_MINUTES:
         errors.append({"column": "budget_minutes",
                        "reason": f"budget must be {support.MIN_BUDGET_MINUTES}-{support.MAX_BUDGET_MINUTES} minutes"})
+    _validate_where(state, plan, shortlist, errors)
     return plan, errors
+
+
+def uses_remote(plan: dict) -> bool:
+    return any(v == "kaggle" for v in (plan.get("where") or {}).values())
 
 
 # --- communities -----------------------------------------------------------------------

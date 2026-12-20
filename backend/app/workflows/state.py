@@ -51,7 +51,12 @@ class SummaryState(BaseModel):
     important_findings: List[str]
 
     cleaning_recommendations: List[str]
-    
+
+    # Phase 7 insights: depend on what kind of data it is (network, time series, text, table)
+    data_kind_summary: str = ""
+    kind_insights: List[str] = []
+    next_steps: List[str] = []
+
 
 class MLState(TypedDict):
 

@@ -29,6 +29,19 @@ def _sort_key(row: ModelCandidate):
     return (2, 0, row.algorithm)
 
 
+def _public_details(details: dict | None) -> dict:
+    """The remote GPU job's bookkeeping (refs in the approver's own account) stays on the server;
+    only the result summary is shown."""
+    out = dict(details or {})
+    if isinstance(out.get("remote"), dict):
+        result = out["remote"].get("result")
+        job = out["remote"].get("job") or {}
+        progress = ({"phase": job["phase"], "since": job.get("phase_at"), "started_at": job.get("started_at")}
+                    if job.get("phase") and not result else None)
+        out["remote"] = {k: v for k, v in (("result", result), ("progress", progress)) if v}
+    return out
+
+
 def leaderboard(db: Session, workflow: Workflow) -> list[dict]:
     rows = db.scalars(select(ModelCandidate).where(ModelCandidate.workflow_id == workflow.id)).all()
     out = []
@@ -40,7 +53,7 @@ def leaderboard(db: Session, workflow: Workflow) -> list[dict]:
             "metric": row.metric, "lower_is_better": (row.metric or "") in LOWER_IS_BETTER,
             "cv_mean": row.cv_mean, "cv_std": row.cv_std, "baseline_score": row.baseline_score,
             "params": row.params or {}, "trials": row.trials, "fit_seconds": row.fit_seconds,
-            "rank": row.rank, "test_metrics": row.test_metrics or {}, "details": row.details or {},
+            "rank": row.rank, "test_metrics": row.test_metrics or {}, "details": _public_details(row.details),
             "download_available": bool(row.artifact_key), "updated_at": row.updated_at,
         })
     return out

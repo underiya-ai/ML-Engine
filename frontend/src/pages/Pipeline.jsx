@@ -380,7 +380,7 @@ function MLRun({ run, canApprove, onDecide, decideError, canStop, onStop, stoppi
   return (
     <>
       {run.status === "unsupported" && <div className="info-box">ℹ {report?.message}</div>}
-      {run.interrupt && canApprove && (
+      {run.interrupt && run.status === "awaiting_approval" && canApprove && (
         <ApprovalPanel key={run.approval_id} payload={run.interrupt} onDecide={onDecide} error={decideError} />
       )}
       {active && <LivePanel run={run} canStop={canStop} onStop={onStop} stopping={stopping} />}

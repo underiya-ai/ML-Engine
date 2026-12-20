@@ -15,7 +15,8 @@ import ProfileReport from "./pages/ProfileReport";
 import Pipeline from "./pages/Pipeline";
 import Approvals from "./pages/Approvals";
 import Models from "./pages/Models";
-import { NotificationBell } from "./components/notifications";
+import Accounts from "./pages/Accounts";
+import { useNotifications } from "./components/notifications";
 import { Icon } from "./components/icons";
 import { AccentBar } from "./components/ui";
 import { Brand } from "./components/Logo";
@@ -38,13 +39,16 @@ const GROUPS = [
     title: "Build a model",
     items: [
       { to: "/pipeline", label: "ML Pipeline", hint: "Agents plan, you approve", icon: "flow" },
-      { to: "/approvals", label: "Approvals", hint: "Decisions waiting for you", icon: "check", badge: "approvals" },
+      { to: "/approvals", label: "Approvals", hint: "Decisions & notifications", icon: "check", badge: "approvals" },
     ],
   },
   {
     step: 3,
     title: "Use your model",
-    items: [{ to: "/models", label: "Models", hint: "Predict, deploy & API keys", icon: "cube" }],
+    items: [
+      { to: "/models", label: "Models", hint: "Predict, deploy & API keys", icon: "cube" },
+      { to: "/accounts", label: "Free GPU", hint: "Connect your Kaggle account", icon: "chip" },
+    ],
   },
 ];
 
@@ -81,6 +85,7 @@ export default function App() {
           <Route path="/pipeline" element={<Pipeline />} />
           <Route path="/approvals" element={<Approvals />} />
           <Route path="/models" element={<Models />} />
+          <Route path="/accounts" element={<Accounts />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
@@ -95,8 +100,12 @@ function RequireAuth() {
   return <Outlet />;
 }
 
+// Sections that show one dataset: each gets the dataset picker on top
+const DATASET_PAGES = ["/eda", "/quality", "/insights", "/report", "/pipeline"];
+
 function Layout() {
   const queryClient = useQueryClient();
+  const location = useLocation();
   const user = useAuthStore((s) => s.user);
   const memberships = useAuthStore((s) => s.memberships);
   const membership = useActiveMembership();
@@ -115,6 +124,8 @@ function Layout() {
     refetchInterval: 30000,
   });
   const pendingCount = pending.data?.total || 0;
+  // Unread notifications live in the Approvals section too (last tab)
+  const unread = useNotifications().data?.unread || 0;
 
   const createWorkspace = async () => {
     const name = window.prompt("New workspace name");
@@ -141,6 +152,21 @@ function Layout() {
     if (!window.confirm(question)) return;
     try {
       await api.updateWorkspace(workspace.id, { llm_data_sharing: on });
+      await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+    } catch (e) {
+      window.alert(e.message);
+    }
+  };
+
+  // Phase 7R: may members train on a remote GPU with their own accounts? Off by default.
+  const toggleRemote = async () => {
+    const on = !workspace.remote_compute;
+    const question = on
+      ? "Allow Remote GPU in this workspace?\n\nMembers may then train graph neural networks on Kaggle's free GPU with their OWN Kaggle accounts. The training part of the data (never the test part) is uploaded to a private dataset in that person's account and deleted after the run. Each run still needs the approver's explicit consent."
+      : "Turn Remote GPU off? Training steps that have not started yet will not use Kaggle.";
+    if (!window.confirm(question)) return;
+    try {
+      await api.updateWorkspace(workspace.id, { remote_compute: on });
       await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
     } catch (e) {
       window.alert(e.message);
@@ -197,6 +223,18 @@ function Layout() {
                 )}
               </span>
             )}
+            {workspace && (
+              <span className="flex items-center justify-between gap-2 text-xs font-normal">
+                <span title="Whether members may train on Kaggle's free GPU with their own accounts">
+                  Remote GPU: <strong>{workspace.remote_compute ? "on" : "off"}</strong>
+                </span>
+                {canManageWorkspaces && (
+                  <button type="button" className="link text-xs" onClick={toggleRemote}>
+                    {workspace.remote_compute ? "Turn off" : "Turn on"}
+                  </button>
+                )}
+              </span>
+            )}
           </label>
 
           <label className="field">
@@ -249,6 +287,9 @@ function Layout() {
                         {pendingCount}
                       </span>
                     )}
+                    {s.badge === "approvals" && pendingCount === 0 && unread > 0 && (
+                      <span className="nav-dot" aria-label={`${unread} unread notifications`} />
+                    )}
                   </NavLink>
                 ))}
               </div>
@@ -257,7 +298,6 @@ function Layout() {
         </nav>
 
         <div className="mt-auto flex flex-col gap-3">
-          <NotificationBell />
           <div className="user-box">
             <span className="grid size-8 flex-none place-items-center rounded-full bg-brand-50 text-sm font-semibold text-brand-700">
               {(user?.full_name || user?.email || "?").slice(0, 1).toUpperCase()}
@@ -276,6 +316,34 @@ function Layout() {
       </aside>
 
       <main className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-5 py-8 lg:px-10">
+        {DATASET_PAGES.includes(location.pathname) && datasets.length > 0 && (
+          <div className="dataset-bar" role="group" aria-label="Dataset shown on this page">
+            <label className="flex items-center gap-2">
+              <span>Dataset</span>
+              <select value={selected?.id ?? ""} onChange={(e) => setSelected(e.target.value)}>
+                {datasets.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selected && versions.length > 0 && (
+              <label className="flex items-center gap-2">
+                <span>Version</span>
+                <select value={followsLatest ? "" : number} onChange={(e) => setVersion(e.target.value ? Number(e.target.value) : null)}>
+                  <option value="">Latest (v{selected.latest_version})</option>
+                  {[...versions].reverse().map((v) => (
+                    <option key={v.version} value={v.version}>
+                      v{v.version} · {v.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <span className="muted text-xs">Every section shows this dataset. Change it here or in the sidebar.</span>
+          </div>
+        )}
         <Outlet />
       </main>
     </div>

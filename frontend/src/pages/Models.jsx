@@ -5,6 +5,7 @@ import { api } from "../api";
 import { useCan } from "../hooks";
 import { Badge, Card, DataTable, Empty, ErrorBox, JsonView, Loader, PageHeader, Stat, Tabs, fmt } from "../components/ui";
 import { ForecastChart } from "../components/charts";
+import { ApiSnippets, inputKind } from "../components/modelApi";
 
 const STAGE_TONE = { production: "aqua", staging: "blue", none: "neutral", archived: "amber" };
 const score = (v) => (v == null ? "-" : Number(v).toFixed(4));
@@ -228,7 +229,7 @@ function VersionPanel({ modelId, version }) {
         ))}
       {tab === "batch" && <BatchPredict modelId={modelId} version={version} card={c} />}
       {tab === "card" && <ModelCard card={c} />}
-      {tab === "api" && <UseFromCode modelId={modelId} version={version} card={c} />}
+      {tab === "api" && <UseFromCode modelId={modelId} card={c} />}
     </Card>
   );
 }
@@ -620,38 +621,24 @@ function ImageTryIt({ modelId, version, card }) {
   );
 }
 
-function UseFromCode({ modelId, version, card }) {
-  const forecasting = card.problem_type === "forecasting";
-  if ((card.input_schema || []).some((col) => col.kind === "image")) {
-    const curl = `curl -X POST "${window.location.origin}/api/v1/models/${modelId}/predict-image?version=${version}" \\
-  -H "X-API-Key: <your key>" \\
-  -F "files=@photo1.jpg" -F "files=@photo2.png"`;
-    return (
-      <div className="flex flex-col gap-3 text-sm">
-        <p>
-          Image models take picture files (multipart form, field <code>files</code>, up to 10 per request). Leave out{" "}
-          <code>?version=</code> to always use the production version.
-        </p>
-        <pre className="log-box whitespace-pre-wrap">{curl}</pre>
-        <p className="muted">{card.usage?.note}</p>
-      </div>
-    );
-  }
-  const payload = forecasting ? { horizon: card.forecast?.horizon ?? 7 } : { records: [card.example_record] };
-  const body = JSON.stringify(payload, null, 2);
-  const curl = `curl -X POST "${window.location.origin}/api/v1/models/${modelId}/${forecasting ? "forecast" : "predict"}?version=${version}" \\
-  -H "X-API-Key: <your key>" -H "Content-Type: application/json" \\
-  -d '${JSON.stringify(payload)}'`;
+function UseFromCode({ modelId, card }) {
+  const kind = inputKind(card);
+  const action = { forecast: "forecast", image: "predict-image", records: "predict" }[kind];
+  const url = `${window.location.origin}/api/v1/models/${modelId}/${action}`;
   return (
     <div className="flex flex-col gap-3 text-sm">
-      <p>
-        Create a key in the <strong>API keys</strong> tab (admins), then call the model from any system. Leave out{" "}
-        <code>?version=</code> to always use the production version.
+      <p className="m-0">
+        Create a key in the <strong>API keys</strong> tab (admins), ideally one for <strong>this model only</strong>, or
+        press <strong>Use as API</strong> on the training leaderboard to do everything in one step. This URL always uses
+        the production version; add <code>?version=N</code> to pin one.
       </p>
-      <pre className="log-box whitespace-pre-wrap">{curl}</pre>
-      <h3>Request body</h3>
-      <pre className="log-box">{body}</pre>
-      <p className="muted">{card.usage.note}</p>
+      {kind === "image" && (
+        <p className="m-0">
+          Image models take picture files (multipart form, field <code>files</code>, up to 10 per request).
+        </p>
+      )}
+      <ApiSnippets url={url} kind={kind} example={card.example_record} horizon={card.forecast?.horizon} />
+      {card.usage?.note && <p className="muted m-0">{card.usage.note}</p>}
     </div>
   );
 }
@@ -659,11 +646,13 @@ function UseFromCode({ modelId, version, card }) {
 function ApiKeys() {
   const queryClient = useQueryClient();
   const keys = useQuery({ queryKey: ["api-keys"], queryFn: api.apiKeys });
+  const models = useQuery({ queryKey: ["registry-models"], queryFn: api.registryModels });
   const [name, setName] = useState("");
+  const [modelId, setModelId] = useState("");
   const [days, setDays] = useState("");
   const [created, setCreated] = useState(null);
   const create = useMutation({
-    mutationFn: () => api.createApiKey({ name: name.trim(), expires_days: days ? Number(days) : null }),
+    mutationFn: () => api.createApiKey({ name: name.trim(), expires_days: days ? Number(days) : null, model_id: modelId || null }),
     onSuccess: (data) => {
       setCreated(data);
       setName("");
@@ -677,7 +666,7 @@ function ApiKeys() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Card title="New API key" subtitle="Keys belong to this workspace and can only call predict endpoints.">
+      <Card title="New API key" subtitle="A key can only call predict endpoints: of one model, or of every model in this workspace.">
         <form
           className="flex flex-wrap items-end gap-3"
           onSubmit={(e) => {
@@ -688,6 +677,17 @@ function ApiKeys() {
           <label className="field inline">
             <span>Name</span>
             <input className="input" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>Can call</span>
+            <select className="input" value={modelId} onChange={(e) => setModelId(e.target.value)}>
+              <option value="">All models in this workspace</option>
+              {(models.data || []).map((m) => (
+                <option key={m.id} value={m.id}>
+                  Only {m.name}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="field">
             <span>Expires after (days, optional)</span>
@@ -719,6 +719,7 @@ function ApiKeys() {
                 <tr>
                   <th>Name</th>
                   <th>Key</th>
+                  <th>Can call</th>
                   <th>Status</th>
                   <th>Last used</th>
                   <th>Expires</th>
@@ -730,6 +731,7 @@ function ApiKeys() {
                   <tr key={k.id}>
                     <td>{k.name}</td>
                     <td className="font-mono">{k.prefix}…</td>
+                    <td>{k.model_id ? <Badge tone="violet">{k.model_name}</Badge> : <span className="muted">all models</span>}</td>
                     <td>
                       <Badge tone={k.active ? "aqua" : "amber"}>{k.active ? "active" : k.revoked_at ? "revoked" : "expired"}</Badge>
                     </td>

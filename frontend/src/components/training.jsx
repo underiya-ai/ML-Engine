@@ -9,6 +9,7 @@ import { ForecastChart, HBars, ScoreHistogram } from "./charts";
 import { TextFindings } from "./textFindings";
 import { GraphFindings } from "./graphFindings";
 import { VisionFindings } from "./visionFindings";
+import { UseAsApiButton } from "./modelApi";
 
 // Phase 5: the training approval (the user picks the models), the live training panel and the results.
 // Every number shown here comes from the server (model_candidates / workflow events); nothing is estimated in the UI.
@@ -460,6 +461,7 @@ export function Leaderboard({ rows, live, runId }) {
                           .joblib
                         </button>
                         <RegisterButton runId={runId} algorithm={r.algorithm} label={r.label} />
+                        <UseAsApiButton runId={runId} algorithm={r.algorithm} label={r.label} />
                       </span>
                     ) : (
                       "-"

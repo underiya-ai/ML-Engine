@@ -15,7 +15,7 @@ from app.core.errors import BadRequest, Forbidden, Unauthorized
 from app.core.permissions import has_permission
 from app.models import MODEL_STAGES
 from app.repositories.tenant import TenantContext
-from app.services import api_keys, registry, tracking
+from app.services import api_keys, model_api, registry, tracking
 
 
 router = APIRouter(prefix="/models", tags=["Models"])
@@ -32,6 +32,14 @@ class RegisterRequest(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
 
 
+class QuickApiRequest(BaseModel):
+    workflow_id: uuid.UUID
+    algorithm: str = Field(min_length=1, max_length=60)
+    name: str = Field(min_length=1, max_length=120, pattern=r"^[\w .\-]+$")
+    key_name: str | None = Field(default=None, max_length=120)
+    expires_days: int | None = Field(default=None, ge=1, le=730)
+
+
 class StageRequest(BaseModel):
     stage: Literal[MODEL_STAGES]  # type: ignore[valid-type]
 
@@ -45,6 +53,7 @@ class ForecastRequest(BaseModel):
 
 
 def predict_caller(
+    model_id: uuid.UUID,
     db: DbSession,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
     x_api_key: Annotated[str | None, Header()] = None,
@@ -56,6 +65,8 @@ def predict_caller(
         key = api_keys.authenticate(db, x_api_key, "predict")
         if key is None:
             raise Unauthorized("Invalid, expired or revoked API key")
+        if not api_keys.allows_model(key, model_id):
+            raise Forbidden("This API key is for another model")
         return registry.Caller(key.organization_id, key.workspace_id, "api_key", api_key_id=key.id)
     user = get_current_user(db, credentials)
     ctx = get_tenant_context(db, user, x_organization_id, x_workspace_id)
@@ -83,6 +94,17 @@ def register_model(body: RegisterRequest, request: Request, ctx: Writer, db: DbS
     """Register a trained model from a workflow. An existing name gets a new version."""
     return registry.register(db, ctx, workflow_id=body.workflow_id, algorithm=body.algorithm, name=body.name,
                              description=body.description, ip=client_ip(request))
+
+
+@router.post("/quick-api", status_code=status.HTTP_201_CREATED)
+def quick_api(body: QuickApiRequest, request: Request,
+              ctx: Annotated[TenantContext, Depends(require("apikey:manage"))], db: DbSession):
+    """
+    One step from a trained run to a callable API: register (or reuse), promote to production,
+    and create a key for this model only. The key is returned once.
+    """
+    return model_api.create(db, ctx, workflow_id=body.workflow_id, algorithm=body.algorithm, name=body.name,
+                            key_name=body.key_name, expires_days=body.expires_days, ip=client_ip(request))
 
 
 @router.get("/{model_id}")

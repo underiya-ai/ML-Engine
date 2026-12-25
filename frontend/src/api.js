@@ -180,6 +180,7 @@ export const api = {
   registryModels: () => request("/models"),
   model: (id) => request(`/models/${id}`),
   registerModel: (body) => request("/models", json("POST", body)),
+  quickApi: (body) => request("/models/quick-api", json("POST", body)),
   setStage: (id, version, stage) => request(`/models/${id}/versions/${version}/stage`, json("POST", { stage })),
   modelCard: (id, version) => request(`/models/${id}/versions/${version}/card`),
   modelUsage: (id) => request(`/models/${id}/usage`),

@@ -189,11 +189,17 @@ class SetFitText(BaseEstimator, TransformerMixin):
     """Fine-tunes a copy of the pretrained model on the training labels, then encodes with it."""
 
     def __init__(self, columns: list[str], model_key: str = "minilm_en", seed: int = 0,
-                 max_seconds: float = SETFIT_MAX_SECONDS):
+                 max_seconds: float = SETFIT_MAX_SECONDS, lr: float = SETFIT_LR,
+                 pairs_per_text: int = SETFIT_PAIRS_PER_TEXT, max_pairs: int = SETFIT_MAX_PAIRS,
+                 batch: int = SETFIT_BATCH):
         self.columns = columns
         self.model_key = model_key
         self.seed = seed
         self.max_seconds = max_seconds
+        self.lr = lr
+        self.pairs_per_text = pairs_per_text
+        self.max_pairs = max_pairs
+        self.batch = batch
 
     def fit(self, X, y=None):
         if y is None:
@@ -205,14 +211,15 @@ class SetFitText(BaseEstimator, TransformerMixin):
         texts = join_columns(X, self.columns).tolist()
         model = copy.deepcopy(pretrained.load_embedder(self.model_key))
         model.max_seq_length = MAX_TOKENS
-        pairs = contrastive_pairs(np.asarray(y), self.seed)
-        optimizer = torch.optim.AdamW(model.parameters(), lr=SETFIT_LR)
+        pairs = contrastive_pairs(np.asarray(y), self.seed, int(self.pairs_per_text), int(self.max_pairs))
+        optimizer = torch.optim.AdamW(model.parameters(), lr=float(self.lr))
+        size = int(self.batch)
         model.train()
         started, steps = time.monotonic(), 0
-        for start in range(0, len(pairs), SETFIT_BATCH):
+        for start in range(0, len(pairs), size):
             if time.monotonic() - started > self.max_seconds:
                 break
-            batch = pairs[start:start + SETFIT_BATCH]
+            batch = pairs[start:start + size]
             a = model(model.preprocess([texts[i] for i, _, _ in batch]))["sentence_embedding"]
             b = model(model.preprocess([texts[j] for _, j, _ in batch]))["sentence_embedding"]
             target = torch.tensor([s for _, _, s in batch], dtype=torch.float32)
@@ -225,7 +232,7 @@ class SetFitText(BaseEstimator, TransformerMixin):
         self.model_ = model
         self.steps_ = steps
         self.pairs_ = len(pairs)
-        self.epochs_ = round(steps * SETFIT_BATCH / max(len(pairs), 1), 3)
+        self.epochs_ = round(steps * size / max(len(pairs), 1), 3)
         return self
 
     def transform(self, X):

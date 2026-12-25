@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { HyperparamPanel, useHyperparams, withHyperparams } from "./hyperparams";
 import { Badge, Card } from "./ui";
 import { changes, Source } from "./tsApprovals";
 
@@ -328,6 +329,7 @@ const METRIC_LABEL = { f1_macro: "F1 (macro): fair to every class", accuracy: "A
 
 export function NlpTrainingEditor({ payload, decide, footer }) {
   const options = payload.model_options || [];
+  const [hp, setHp] = useHyperparams(payload);
   const [models, setModels] = useState(() => new Set(payload.models || []));
   const [metric, setMetric] = useState(payload.metric);
   const [budget, setBudget] = useState(payload.budget_minutes);
@@ -381,6 +383,7 @@ export function NlpTrainingEditor({ payload, decide, footer }) {
           </tbody>
         </table>
       </div>
+      <HyperparamPanel options={options} models={models} value={hp} onChange={setHp} />
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <label className="field">
           <span>Metric</span>
@@ -402,7 +405,7 @@ export function NlpTrainingEditor({ payload, decide, footer }) {
       {payload.notes?.length > 0 && <p className="muted text-sm">{payload.notes.join(" · ")}</p>}
       {footer(
         "Start training",
-        () => decide({ action: "approve", plan: { models: [...models], metric, budget_minutes: budget } }),
+        () => decide({ action: "approve", plan: withHyperparams({ models: [...models], metric, budget_minutes: budget }, hp, models) }),
         `${models.size} model(s) · ${budget} min`
       )}
     </Card>

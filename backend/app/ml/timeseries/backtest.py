@@ -13,7 +13,7 @@ import logging
 import math
 import time
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 import numpy as np
@@ -21,6 +21,7 @@ import optuna
 import pandas as pd
 
 from app.jobs.signals import JobStopped
+from app.ml import hyperparams as H
 from app.ml.timeseries import models as ts_models
 from app.ml.train import Result
 
@@ -95,6 +96,7 @@ class TsPlan:
     metric: str
     windows: int
     budget_seconds: float
+    hyperparams: dict = field(default_factory=dict)   # model -> the user's choices (Phase 7H)
 
 
 class _OutOfTime(Exception):
@@ -142,6 +144,9 @@ class TsTrainer:
     def _label(self, algorithm: str) -> str:
         return ts_models.ALGORITHMS[algorithm].label
 
+    def _overrides(self, algorithm: str) -> dict:
+        return (self.plan.hyperparams or {}).get(algorithm) or {}
+
     def run(self) -> dict[str, Result]:
         self.on_event(f"Training {len(self.results)} forecaster(s), metric {self.plan.metric}, "
                       f"{len(self.splits)} backtest window(s) of {self.ctx.horizon} step(s), "
@@ -160,8 +165,9 @@ class TsTrainer:
     def _baselines(self) -> None:
         for algorithm, result in self.results.items():
             started = time.perf_counter()
+            fixed = H.fixed_values(self._overrides(algorithm))
             try:
-                mean, std, _ = self.backtest(algorithm, {})
+                mean, std, _ = self.backtest(algorithm, fixed)
             except (_OutOfTime, JobStopped):
                 raise
             except Exception as e:  # noqa: BLE001 - one model failing must not stop the others
@@ -172,7 +178,7 @@ class TsTrainer:
                 continue
             result.status, result.baseline, result.best, result.best_std = "trained", -mean, -mean, std
             result.trials, result.seconds = 1, result.seconds + time.perf_counter() - started
-            result.params = {}
+            result.params = dict(fixed)
             self.on_result(result)
             self.on_event(f"{self._label(algorithm)} backtest {self.plan.metric} {mean:.4f} (±{std:.4f}, "
                           f"{result.seconds:.1f}s)", level="progress",
@@ -180,7 +186,9 @@ class TsTrainer:
 
     def _tune(self) -> None:
         tunable = [r for r in self.results.values()
-                   if r.status == "trained" and ts_models.ALGORITHMS[r.algorithm].space is not None]
+                   if r.status == "trained" and ts_models.ALGORITHMS[r.algorithm].space is not None
+                   and not H.all_fixed(H.describe(ts_models.ALGORITHMS[r.algorithm].space, self.ctx),
+                                       self._overrides(r.algorithm))]
         survivors = sorted(tunable, key=lambda r: r.best, reverse=True)[:TOP_K]
         if not survivors:
             return
@@ -197,9 +205,10 @@ class TsTrainer:
         study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=self.ctx.seed))
 
         def objective(trial):
-            params = algo.space(trial, self.ctx)
+            params = algo.space(H.OverrideTrial(trial, self._overrides(result.algorithm)), self.ctx)
             mean, std, _ = self.backtest(result.algorithm, params)
             trial.set_user_attr("std", std)
+            trial.set_user_attr("params", params)
             return -mean
 
         def after_trial(study_, trial):
@@ -207,7 +216,8 @@ class TsTrainer:
                 return
             result.trials += 1
             if result.best is None or trial.value > result.best:
-                result.best, result.best_std, result.params = trial.value, trial.user_attrs.get("std"), trial.params
+                result.best, result.best_std = trial.value, trial.user_attrs.get("std")
+                result.params = trial.user_attrs.get("params", trial.params)
                 self.on_result(result)
                 self.on_event(f"{algo.label} trial {result.trials}: new best {self.plan.metric} {-trial.value:.4f}",
                               level="progress", data={"algorithm": result.algorithm, "score": round(-trial.value, 6)})

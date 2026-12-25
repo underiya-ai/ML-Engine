@@ -81,7 +81,7 @@ def nlp_training(state) -> dict:
                            cv_std=result.best_std, baseline_score=M.to_display(metric, result.baseline),
                            params=result.params, trials=result.trials, fit_seconds=round(result.seconds, 2))
 
-        trainer = _trainer(state, data, TrainingPlan(todo, metric, FOLDS, budget), on_result)
+        trainer = _trainer(state, data, TrainingPlan(todo, metric, FOLDS, budget, plan.get("hyperparams") or {}), on_result)
         results = trainer.run() if todo else {}
         rows = shared.candidates(state)
         summary = {"metric": metric, "problem_type": data.problem_type, "budget_minutes": plan["budget_minutes"],

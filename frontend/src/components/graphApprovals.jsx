@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { HyperparamPanel, useHyperparams, withHyperparams } from "./hyperparams";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../api";
@@ -238,6 +239,7 @@ export function GraphPrepEditor({ payload, decide, footer }) {
 
 export function GraphTrainingEditor({ payload, decide, footer }) {
   const options = payload.model_options || [];
+  const [hp, setHp] = useHyperparams(payload);
   const [models, setModels] = useState(() => new Set(payload.models || []));
   const [metric, setMetric] = useState(payload.metric);
   const [budget, setBudget] = useState(payload.budget_minutes);
@@ -324,6 +326,7 @@ export function GraphTrainingEditor({ payload, decide, footer }) {
           </tbody>
         </table>
       </div>
+      <HyperparamPanel options={options} models={models} value={hp} onChange={setHp} />
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <label className="field">
           <span>Metric</span>
@@ -365,11 +368,11 @@ export function GraphTrainingEditor({ payload, decide, footer }) {
         () =>
           decide({
             action: "approve",
-            plan: {
+            plan: withHyperparams({
               models: [...models], metric, budget_minutes: budget,
               where: Object.fromEntries(onKaggle.map((m) => [m, "kaggle"])),
               remote_consent: onKaggle.length > 0 && consent,
-            },
+            }, hp, models),
           }),
         `${models.size} model(s) · ${budget} min${onKaggle.length ? ` · ${onKaggle.length} on Kaggle GPU` : ""}`,
       )}

@@ -284,3 +284,24 @@ def test_text_column_cannot_be_kept_as_text_for_training(client, register):
                            headers=alice.headers())
     assert response.status_code == 400
     assert response.json()["error"]["details"][0]["column"] == "Sex"
+
+
+def test_user_hyperparameters_are_used_and_labelled(client, register):
+    """Phase 7H: a fixed value reaches the model and the leaderboard says who set it."""
+    alice = register()
+    snap = _until_training(client, alice, _csv(), "Survived")
+    options = {m["algorithm"]: m for m in snap["interrupt"]["model_options"]}
+    assert {s["name"] for s in options["decision_tree"]["param_specs"]} >= {"max_depth", "min_samples_leaf"}
+    bad = _train(client, alice, snap, expect=400, models=["decision_tree"],
+                 hyperparams={"decision_tree": {"max_depth": {"mode": "fixed", "value": 999}}})
+    assert any("max_depth" in d["reason"] for d in bad["error"]["details"])
+    done = _train(client, alice, snap, models=["decision_tree", "logistic_regression"], budget_minutes=1, cv_folds=3,
+                  hyperparams={"decision_tree": {"max_depth": {"mode": "fixed", "value": 3},
+                                                 "min_samples_leaf": {"mode": "fixed", "value": 7},
+                                                 "class_weight": {"mode": "fixed", "value": None}}})
+    assert done["status"] == "completed", done
+    board = {m["algorithm"]: m for m in _models(client, alice, done["id"])}
+    tree = board["decision_tree"]
+    assert tree["params"]["max_depth"] == 3 and tree["params"]["min_samples_leaf"] == 7
+    assert tree["params_source"]["max_depth"] == "user" and tree["trials"] == 1     # all fixed: not tuned
+    assert set(board["logistic_regression"]["params_source"].values()) <= {"agent"}

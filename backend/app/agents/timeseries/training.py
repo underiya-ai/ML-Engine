@@ -73,7 +73,7 @@ def ts_training(state) -> dict:
         if cap:
             budget = min(budget, cap)
         trainer = backtest.TsTrainer(
-            train, ctx, backtest.TsPlan(todo, metric, plan["backtest_windows"], budget),
+            train, ctx, backtest.TsPlan(todo, metric, plan["backtest_windows"], budget, plan.get("hyperparams") or {}),
             on_event=lambda message, level="info", data=None: events.emit_for(
                 state, message, step="ts_training", level=level, data=data),
             on_result=on_result, should_stop=lambda: signals.stop_reason(state.workflow_id))

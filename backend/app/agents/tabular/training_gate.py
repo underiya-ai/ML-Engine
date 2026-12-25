@@ -7,6 +7,7 @@ leave out. Models the rules left out can still be chosen, with a warning.
 from app.agents.tabular import training_support as support
 from app.agents.tabular.context import column_profiles, load_profile, output
 from app.ml.features import output_names
+from app.ml import hyperparams as HP
 from app.ml.models import ALGORITHMS, for_problem
 
 
@@ -24,6 +25,7 @@ def proposed(state) -> dict:
         "cv_folds": evidence.get("folds", 5),
         "features": [n for a in support.proposed_features(state) for n in output_names(a)],
         "exclude_columns": [],
+        "hyperparams": {},
     }
 
 
@@ -48,7 +50,7 @@ def payload(state) -> dict:
         "problem_type": evidence.get("problem_type"),
         "profile": evidence.get("profile"),
         "selection_reason": out.get("reason"),
-        "model_options": models,
+        "model_options": HP.with_specs(models, "tabular", evidence.get("problem_type")),
         "metrics": evidence.get("metrics", []),
         "fold_options": list(support.FOLD_OPTIONS),
         "budget_range": [support.MIN_BUDGET_MINUTES, support.MAX_BUDGET_MINUTES],
@@ -95,6 +97,8 @@ def validate(state, edits: dict | None) -> tuple[dict, list[dict]]:
         errors.append({"column": "exclude_columns", "reason": f"unknown column(s): {', '.join(bad)}"})
     if state.target_column in (plan["exclude_columns"] or []):
         errors.append({"column": state.target_column, "reason": "the target is not a feature; it cannot be excluded"})
+
+    HP.check_plan(plan, "tabular", problem, {k: a.label for k, a in ALGORITHMS.items()}, errors)
 
     if not errors:  # the data must still have something to learn from
         try:

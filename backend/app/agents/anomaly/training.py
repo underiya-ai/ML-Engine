@@ -63,7 +63,7 @@ def anomaly_training(state) -> dict:
         if cap:
             budget = min(budget, cap)
         trainer = ad_train.AdTrainer(
-            data, ad_train.AdPlan(todo, metric, budget),
+            data, ad_train.AdPlan(todo, metric, budget, plan.get("hyperparams") or {}),
             on_event=lambda message, level="info", data=None: events.emit_for(
                 state, message, step="anomaly_training", level=level, data=data),
             on_result=on_result, should_stop=lambda: signals.stop_reason(state.workflow_id))

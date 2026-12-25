@@ -153,7 +153,8 @@ def _featurizer(algo: TextAlgorithm, params: dict, text_columns: list[str], embe
         return TfidfText(text_columns, **{k: params[k] for k in keys if k in params})
     if algo.representation == "embedding":
         return EmbeddingText(text_columns, model_key=embed_key, cache_file=cache_file)
-    return SetFitText(text_columns, model_key=embed_key, seed=seed)
+    keys = ("lr", "pairs_per_text", "max_pairs", "batch")        # the user's fixed values (Phase 7H)
+    return SetFitText(text_columns, model_key=embed_key, seed=seed, **{k: params[k] for k in keys if k in params})
 
 
 def build(algorithm: str, params: dict, *, problem: str, text_columns: list[str], numeric: list[str],

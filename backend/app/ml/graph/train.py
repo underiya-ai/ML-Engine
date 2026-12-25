@@ -25,6 +25,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from app.jobs.signals import JobStopped
+from app.ml import hyperparams as HP
 from app.ml import metrics as M
 from app.ml.data import TrainingData
 from app.ml.graph import communities as C, features as F, gnn, heuristics as H, splits
@@ -208,7 +209,8 @@ def _inner_split(task: NodeTask):
                              task.seed + 7)
 
 
-def fit_node_gnn(task: NodeTask, algorithm: str, metric: str, deadline: float, check, threads: int):
+def fit_node_gnn(task: NodeTask, algorithm: str, metric: str, deadline: float, check, threads: int,
+                 params: dict | None = None):
     fit_idx, val_idx = _inner_split(task)
     X = matrix(task.X, task.numeric, task.categorical, fit_idx)
     n_classes = len(task.classes) if task.classes else 0
@@ -222,7 +224,7 @@ def fit_node_gnn(task: NodeTask, algorithm: str, metric: str, deadline: float, c
 
     fit = gnn.fit_node(ALGORITHMS[algorithm].gnn, X, task.adj, task.y, fit_idx, val_idx,
                        classification=task.problem == "classification", n_classes=n_classes, seed=task.seed,
-                       deadline=deadline, check=check, val_score=val_score, threads=threads)
+                       deadline=deadline, check=check, val_score=val_score, threads=threads, params=params)
     return fit, X
 
 
@@ -282,7 +284,7 @@ def link_matrix(node_features: pd.DataFrame) -> np.ndarray:
     return matrix(frame, numeric, categorical, np.arange(len(node_features)))
 
 
-def fit_link_gnn(task: LinkTask, metric: str, deadline: float, check, threads: int):
+def fit_link_gnn(task: LinkTask, metric: str, deadline: float, check, threads: int, params: dict | None = None):
     X = link_matrix(task.node_features)
     n_val = len(task.split.val)
     train_pos = np.column_stack([task.g_train.src, task.g_train.dst]).astype(np.int64)
@@ -291,7 +293,7 @@ def fit_link_gnn(task: LinkTask, metric: str, deadline: float, check, threads: i
         return M.ranking_score(metric, np.r_[np.ones(len(pos)), np.zeros(len(neg))], np.r_[pos, neg])
 
     fit = gnn.fit_link(X, task.adj_train, train_pos, task.val_pairs[:n_val], task.val_pairs[n_val:], seed=task.seed,
-                       deadline=deadline, check=check, val_score=val_score, threads=threads)
+                       deadline=deadline, check=check, val_score=val_score, threads=threads, params=params)
     return fit, X
 
 
@@ -300,6 +302,13 @@ def dot_scores(emb: np.ndarray, pairs: np.ndarray) -> np.ndarray:
 
 
 # --- the runner -----------------------------------------------------------------------
+
+GNN_PARAMS = tuple(s["name"] for s in HP.GNN_SPECS)
+
+
+def gnn_params(params: dict | None) -> dict:
+    """The GNN settings among a leaderboard row's params (epochs, where and device are results, not settings)."""
+    return {k: v for k, v in (params or {}).items() if k in GNN_PARAMS}
 
 class GraphTrainer(Trainer):
     registry = ALGORITHMS
@@ -311,7 +320,8 @@ class GraphRunner:
     def __init__(self, task, kind: str, plan: TrainingPlan, n_jobs: int, on_event: Callable[..., None],
                  on_result: Callable[[Result], None], should_stop: Callable[[], str | None],
                  remote: dict[str, Callable[[float], tuple]] | None = None):
-        """remote: model key -> fit function on a remote GPU (seconds -> (fit, info)), Phase 7R."""
+        """remote: model key -> fit function on a remote GPU ((seconds, params) -> (fit, info)), Phase 7R.
+        plan.hyperparams: the user's values (Phase 7H); GNNs take fixed values only."""
         self.task, self.kind, self.plan, self.n_jobs = task, kind, plan, n_jobs
         self.remote = remote or {}
         self.on_event, self.on_result, self.should_stop = on_event, on_result, should_stop
@@ -362,7 +372,7 @@ class GraphRunner:
             share = remaining * (1 - GNN_SHARE) if gnns else remaining
             trainer = GraphTrainer(self.task.training_data(),
                                    preprocessor(*self._columns()), TrainingPlan(feature, self.plan.metric, FOLDS,
-                                                                                max(share, 5)),
+                                                                                max(share, 5), self.plan.hyperparams),
                                    self.n_jobs, self.on_event, self.on_result, self.should_stop)
             self.results.update(trainer.run())
         for i, key in enumerate(gnns):
@@ -376,19 +386,23 @@ class GraphRunner:
             started = time.perf_counter()
             share = left / (len(gnns) - i)
             info = None
+            user = HP.fixed_values((self.plan.hyperparams or {}).get(key))
+            if user:
+                self.on_event(f"{ALGORITHMS[key].label}: your settings "
+                              + ", ".join(f"{k}={v}" for k, v in user.items()))
             try:
                 if key in self.remote:
                     self.on_event(f"{ALGORITHMS[key].label}: training on a remote GPU")
-                    fit, info = self.remote[key](share)
+                    fit, info = self.remote[key](share, user)
                 else:
                     self.on_event(f"{ALGORITHMS[key].label}: training (up to {share:.0f}s)")
-                    fit = self._gnn(key, time.monotonic() + share)
+                    fit = self._gnn(key, time.monotonic() + share, user)
             except JobStopped:
                 raise
             except Exception as exc:  # noqa: BLE001
                 self._fail(result, exc, time.perf_counter() - started)
                 continue
-            result.params = {"epochs": fit.epochs, **{k: fit.params[k] for k in ("hidden", "lr", "dropout")}}
+            result.params = {"epochs": fit.epochs, **{k: fit.params[k] for k in GNN_PARAMS if k in fit.params}}
             if info:
                 result.params.update(where=info["where"], device=info["device"])
             self._done(result, fit.val_score, None, time.perf_counter() - started, trials=1)
@@ -406,11 +420,11 @@ class GraphRunner:
         s = H.scores(self.task.adj_train, self.task.val_pairs)[algo.heuristic].to_numpy()
         return M.ranking_score(self.plan.metric, self.task.val_y, s), None
 
-    def _gnn(self, key: str, deadline: float):
+    def _gnn(self, key: str, deadline: float, params: dict | None = None):
         if self.kind == "node":
-            fit, _ = fit_node_gnn(self.task, key, self.plan.metric, deadline, self.should_stop, self.n_jobs)
+            fit, _ = fit_node_gnn(self.task, key, self.plan.metric, deadline, self.should_stop, self.n_jobs, params)
         else:
-            fit, _ = fit_link_gnn(self.task, self.plan.metric, deadline, self.should_stop, self.n_jobs)
+            fit, _ = fit_link_gnn(self.task, self.plan.metric, deadline, self.should_stop, self.n_jobs, params)
         return fit
 
 
@@ -445,7 +459,8 @@ def evaluate_node(task: NodeTask, algorithm: str, params: dict, metric: str, n_j
     if trained_gnn is not None:
         fit, X = trained_gnn()
     else:
-        fit, X = fit_node_gnn(task, algorithm, metric, time.monotonic() + EVAL_GNN_SECONDS, check, n_jobs)
+        fit, X = fit_node_gnn(task, algorithm, metric, time.monotonic() + EVAL_GNN_SECONDS, check, n_jobs,
+                              gnn_params(params))
     out = gnn.predict_node(fit, X, task.adj, classification)
     pred, proba = (out.argmax(axis=1), out) if classification else (out, None)
     return M.holdout_report(task.problem, FixedPredictor(pred, proba), X_test, y_test, task.classes), pred, proba, fit
@@ -465,6 +480,6 @@ def evaluate_link(task: LinkTask, algorithm: str, params: dict, metric: str, n_j
     if trained_gnn is not None:
         fit, X = trained_gnn()
     else:
-        fit, X = fit_link_gnn(task, metric, time.monotonic() + EVAL_GNN_SECONDS, check, n_jobs)
+        fit, X = fit_link_gnn(task, metric, time.monotonic() + EVAL_GNN_SECONDS, check, n_jobs, gnn_params(params))
     emb = gnn.embeddings(fit, X, task.adj_train)
     return link_report(task.test_y, dot_scores(emb, task.test_pairs)), ("gnn", fit)

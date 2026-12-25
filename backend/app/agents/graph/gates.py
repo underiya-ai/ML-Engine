@@ -10,6 +10,7 @@ an edit passes the same rules as an agent's plan.
 
 import pandas as pd
 
+from app.ml import hyperparams as HP
 from app.agents.graph import context
 from app.agents.graph.profiler import TABLE_MIN_UNIQUE, column_kind, id_column_ok, label_candidate
 from app.agents.tabular import training_support as support
@@ -219,7 +220,8 @@ def proposed_training(state) -> dict:
     out, evidence = _selection(state)
     return {"models": [m["algorithm"] for m in out.get("models", [])],
             "metric": out.get("metric") or evidence.get("default_metric"),
-            "budget_minutes": support.DEFAULT_BUDGET_MINUTES, "where": {}, "remote_consent": False}
+            "budget_minutes": support.DEFAULT_BUDGET_MINUTES, "where": {}, "remote_consent": False,
+            "hyperparams": {}}
 
 
 def _remote_payload(evidence: dict, enabled: bool) -> dict:
@@ -243,7 +245,8 @@ def training_payload(state) -> dict:
         options.append({**item, "selected": item["algorithm"] in chosen, "agent_reason": chosen.get(item["algorithm"]),
                         "warning": warning, "disabled": bool(item["unavailable"])})
     return {**proposed_training(state), "problem_type": evidence.get("problem_type"), "profile": evidence.get("profile"),
-            "selection_reason": out.get("reason"), "model_options": options, "metrics": evidence.get("metrics", []),
+            "selection_reason": out.get("reason"),
+            "model_options": HP.with_specs(options, "graph", evidence.get("problem_type")), "metrics": evidence.get("metrics", []),
             "budget_range": [support.MIN_BUDGET_MINUTES, support.MAX_BUDGET_MINUTES],
             "notes": evidence.get("notes", []), "remote": _remote_payload(evidence, remote_access.workspace_allows(state))}
 
@@ -275,7 +278,7 @@ def _validate_where(state, plan: dict, shortlist: dict, errors: list) -> None:
 
 
 def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
-    keys = ("models", "metric", "budget_minutes", "where", "remote_consent")
+    keys = ("models", "metric", "budget_minutes", "where", "remote_consent", "hyperparams")
     plan = {**proposed_training(state), **{k: v for k, v in (edits or {}).items() if k in keys and v is not None}}
     _, evidence = _selection(state)
     shortlist = {s["algorithm"]: s for s in evidence.get("shortlist", [])}
@@ -298,6 +301,7 @@ def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
         errors.append({"column": "budget_minutes",
                        "reason": f"budget must be {support.MIN_BUDGET_MINUTES}-{support.MAX_BUDGET_MINUTES} minutes"})
     _validate_where(state, plan, shortlist, errors)
+    HP.check_plan(plan, "graph", evidence.get("problem_type"), {k: s["label"] for k, s in shortlist.items()}, errors)
     return plan, errors
 
 

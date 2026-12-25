@@ -9,6 +9,7 @@ an edit passes the same rules as an agent's plan.
     nlp_topics         number of topics and their names (topics only)
 """
 
+from app.ml import hyperparams as HP
 from app.agents.nlp import context, problem as nlp_problem
 from app.agents.tabular import training_support as support
 from app.agents.tabular.context import output
@@ -211,7 +212,7 @@ def proposed_training(state) -> dict:
     out, evidence = _selection(state)
     return {"models": [m["algorithm"] for m in out.get("models", [])],
             "metric": out.get("metric") or evidence.get("default_metric"),
-            "budget_minutes": support.DEFAULT_BUDGET_MINUTES}
+            "budget_minutes": support.DEFAULT_BUDGET_MINUTES, "hyperparams": {}}
 
 
 def training_payload(state) -> dict:
@@ -224,14 +225,15 @@ def training_payload(state) -> dict:
         options.append({**item, "selected": item["algorithm"] in chosen, "agent_reason": chosen.get(item["algorithm"]),
                         "warning": warning, "disabled": bool(item["unavailable"])})
     return {**proposed_training(state), "problem_type": evidence.get("problem_type"), "modality": "text",
-            "profile": evidence.get("profile"), "selection_reason": out.get("reason"), "model_options": options,
+            "profile": evidence.get("profile"), "selection_reason": out.get("reason"),
+            "model_options": HP.with_specs(options, "nlp", evidence.get("problem_type")),
             "metrics": evidence.get("metrics", []), "rows": evidence.get("rows"),
             "budget_range": [support.MIN_BUDGET_MINUTES, support.MAX_BUDGET_MINUTES],
             "notes": evidence.get("notes", [])}
 
 
 def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
-    keys = ("models", "metric", "budget_minutes")
+    keys = ("models", "metric", "budget_minutes", "hyperparams")
     plan = {**proposed_training(state), **{k: v for k, v in (edits or {}).items() if k in keys and v is not None}}
     _, evidence = _selection(state)
     shortlist = {s["algorithm"]: s for s in evidence.get("shortlist", [])}
@@ -251,6 +253,7 @@ def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
     if not _number(plan["budget_minutes"], support.MIN_BUDGET_MINUTES, support.MAX_BUDGET_MINUTES):
         errors.append({"column": "budget_minutes",
                        "reason": f"budget must be {support.MIN_BUDGET_MINUTES}-{support.MAX_BUDGET_MINUTES} minutes"})
+    HP.check_plan(plan, "nlp", evidence.get("problem_type"), {k: s["label"] for k, s in shortlist.items()}, errors)
     return plan, errors
 
 

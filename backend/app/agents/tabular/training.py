@@ -100,7 +100,7 @@ def training(state) -> dict:
         cap = get_settings().training_budget_cap_seconds
         if cap:
             budget = min(budget, cap)
-        trainer = Trainer(data, pre, TrainingPlan(todo, metric, plan["cv_folds"], budget), _n_jobs(),
+        trainer = Trainer(data, pre, TrainingPlan(todo, metric, plan["cv_folds"], budget, plan.get("hyperparams") or {}), _n_jobs(),
                           on_event=lambda message, level="info", data=None: events.emit_for(
                               state, message, step="training", level=level, data=data),
                           on_result=on_result,

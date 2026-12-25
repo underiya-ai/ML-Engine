@@ -117,7 +117,8 @@ def _remote_fits(state, task, link: bool, keys: list[str], metric: str) -> dict:
                            save_state=details.save_remote, on_event=_events(state, "graph_training"),
                            should_stop=_stop(state))
     kind = "link" if link else "node"
-    return {key: (lambda seconds, key=key: GR.train(ctx, task, kind, key, metric, seconds)) for key in keys}
+    return {key: (lambda seconds, params=None, key=key: GR.train(ctx, task, kind, key, metric, seconds, params))
+            for key in keys}
 
 
 def graph_training(state) -> dict:
@@ -145,7 +146,7 @@ def graph_training(state) -> dict:
                            params=result.params, trials=result.trials, fit_seconds=round(result.seconds, 2))
 
         remote = _remote_fits(state, task, link, remote_keys(plan, todo), metric)
-        runner = GT.GraphRunner(task, "link" if link else "node", TrainingPlan(todo, metric, GT.FOLDS, budget),
+        runner = GT.GraphRunner(task, "link" if link else "node", TrainingPlan(todo, metric, GT.FOLDS, budget, plan.get("hyperparams") or {}),
                                 context.n_jobs(), _events(state, "graph_training"), on_result, _stop(state),
                                 remote=remote)
         results = runner.run() if todo else {}

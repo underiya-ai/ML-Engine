@@ -10,12 +10,15 @@ Topics:
     nlp_topic_output  the approved k and names: new version "text_topics" and a topic model
 """
 
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from app.agents import remote_plan
 from app.agents.base import step_run
 from app.agents.nlp import context
 from app.agents.tabular import training as shared
@@ -28,7 +31,12 @@ from app.ml.data import seed_for
 from app.ml.nlp import bundle as text_bundle, explain, featurize, models as text_models, topics as T
 from app.ml.nlp import train as text_train
 from app.ml.nlp.text import join_columns
+from app.ml.graph.remote import RemoteContext
+from app.ml.nlp import remote as NR
 from app.ml.train import Result, TrainingPlan
+from app.jobs.signals import JobStopped
+from app.services.remote_gpu import access as remote_access
+from app.services.remote_gpu.provider import get_provider
 from app.services.storage import get_storage
 from app.services.tabular_io import write_table
 
@@ -46,6 +54,77 @@ def _trainer(state, data, plan: TrainingPlan, on_result=lambda r: None, step: st
     return text_train.TextTrainer(data, plan, context.n_jobs(), on_event=_events(state, step), on_result=on_result,
                                   should_stop=lambda: signals.stop_reason(state.workflow_id),
                                   cache_file=context.cache_file(state))
+
+
+def _remote_root(state) -> Path:
+    return remote_plan.remote_root(state.output_dir)
+
+
+class _RemoteSetFit:
+    """The fine-tuning on the approver's Kaggle GPU, in a thread while the CPU models train (Phase 7R2)."""
+
+    def __init__(self, state, data, splits, params: dict, seconds: float):
+        self.state, self.data, self.splits, self.params, self.seconds = state, data, splits, params, seconds
+        self.info, self.error, self.started = None, None, time.perf_counter()
+        self.thread = threading.Thread(target=self._run, name="remote-setfit", daemon=True)
+
+    def _run(self) -> None:
+        try:
+            if not remote_access.workspace_allows(self.state):
+                raise RuntimeError(remote_access.REMOTE_OFF + " Retry after it is on, or start a new run on CPU.")
+            creds = remote_access.approver_credentials(self.state, "nlp_training_plan")
+            details = remote_plan.Details(self.state)
+            ctx = RemoteContext(provider=get_provider(), creds=creds, root=_remote_root(self.state),
+                                run_id=self.state.workflow_id.replace("-", "")[:8], load_state=details.remote,
+                                save_state=details.save_remote, on_event=_events(self.state, "nlp_training"),
+                                should_stop=lambda: signals.stop_reason(self.state.workflow_id))
+            d = self.data
+            self.info = NR.train(ctx, d.texts_train.tolist(), d.y_train.to_numpy(), self.splits, d.embed_key, d.seed,
+                                 self.params, self.seconds)
+        except BaseException as exc:  # noqa: BLE001 - reported on the model's row, never lost
+            self.error = exc
+
+    def start(self) -> "_RemoteSetFit":
+        self.thread.start()
+        return self
+
+    def wait(self) -> None:
+        while self.thread.is_alive():          # a Stop reaches the runner through should_stop
+            self.thread.join(2)
+
+
+def _finish_remote(state, trainer, job: _RemoteSetFit, metric: str) -> None:
+    key = NR.KEY
+    seconds = round(time.perf_counter() - job.started, 2)
+    if isinstance(job.error, JobStopped):
+        raise job.error
+    try:
+        if job.error is not None:
+            raise job.error
+        info = job.info
+        d = trainer.data
+        texts = d.texts_train.tolist()
+        output = NR.resolve(_remote_root(state), info["output"])
+        embeddings = NR.fold_embeddings(output, len(job.splits), len(texts), featurize_dim(d.embed_key))
+        mean, std = NR.cv_score(trainer, key, info["settings"], texts, embeddings, job.splits)
+    except JobStopped:
+        raise
+    except Exception as exc:  # noqa: BLE001 - only this model fails
+        reason = f"{type(exc).__name__}: {str(exc)[:300]}"
+        shared._upsert(state, key, status="failed", reason=reason, metric=metric, fit_seconds=seconds)
+        events.emit_for(state, f"Fine-tuned MiniLM (Kaggle GPU) failed: {reason}", step="nlp_training", level="warning")
+        return
+    params = {**info["settings"], "where": "kaggle", "device": info["device"]}
+    shared._upsert(state, key, status="trained", reason=None, metric=metric, cv_mean=M.to_display(metric, mean),
+                   cv_std=std, baseline_score=M.to_display(metric, mean), params=params, trials=1, fit_seconds=seconds)
+    events.emit_for(state, f"Fine-tuned MiniLM (Kaggle GPU, {info['device']}): {metric} "
+                           f"{M.to_display(metric, mean):.4f} (±{std:.4f}), scored here on the same folds",
+                    step="nlp_training", level="progress", data={"algorithm": key, "score": M.to_display(metric, mean)})
+
+
+def featurize_dim(embed_key: str) -> int:
+    from app.ml.nlp import pretrained
+    return pretrained.EMBEDDERS[embed_key].dim
 
 
 def _needs_embeddings(models: list[str]) -> bool:
@@ -81,8 +160,25 @@ def nlp_training(state) -> dict:
                            cv_std=result.best_std, baseline_score=M.to_display(metric, result.baseline),
                            params=result.params, trials=result.trials, fit_seconds=round(result.seconds, 2))
 
-        trainer = _trainer(state, data, TrainingPlan(todo, metric, FOLDS, budget, plan.get("hyperparams") or {}), on_result)
-        results = trainer.run() if todo else {}
+        remote = NR.KEY in todo and (plan.get("where") or {}).get(NR.KEY) == "kaggle"
+        cpu = [m for m in todo if not (remote and m == NR.KEY)]
+        hyper = plan.get("hyperparams") or {}
+        trainer = _trainer(state, data, TrainingPlan(cpu, metric, FOLDS, budget, hyper), on_result)
+        job = None
+        if remote:
+            from app.ml import hyperparams as HP
+            shared._upsert(state, NR.KEY, status="training", metric=metric, reason=None)
+            events.emit_for(state, "Fine-tuned MiniLM: training on a remote GPU while the other models train here",
+                            step="nlp_training")
+            job = _RemoteSetFit(state, data, trainer._splits(), HP.fixed_values(hyper.get(NR.KEY)),
+                                plan["budget_minutes"] * 60).start()
+        results = trainer.run() if cpu else {}
+        if job is not None:
+            if job.thread.is_alive():
+                events.emit_for(state, "Waiting for the remote GPU run to finish", step="nlp_training")
+            job.wait()
+            _finish_remote(state, trainer, job, metric)
+            results[NR.KEY] = None
         rows = shared.candidates(state)
         summary = {"metric": metric, "problem_type": data.problem_type, "budget_minutes": plan["budget_minutes"],
                    "trained": sorted(c.algorithm for c in rows if c.status == "trained"),
@@ -124,6 +220,12 @@ def nlp_evaluation(state) -> dict:
         trainer = _trainer(state, data, TrainingPlan([], metric, FOLDS, 0), step="nlp_evaluation")
         trained = sorted((c for c in shared.candidates(state) if c.status == "trained" and c.cv_mean is not None),
                          key=shared._sort_key(metric))
+        for candidate in trained:      # Phase 7R2: a model fine-tuned on a remote GPU is never fine-tuned again
+            result = ((candidate.details or {}).get("remote") or {}).get("result")
+            if result:
+                trainer.remote[candidate.algorithm] = {
+                    "path": str(NR.resolve(_remote_root(state), result["weights"])), "sha256": result["sha256"],
+                    "steps": result.get("steps"), "pairs": result.get("pairs"), "epochs": result.get("epochs")}
         model_dir = Path(state.output_dir) / "models"
         root = Path(get_storage().path("")).resolve()
         leaderboard, tracked, best, explained = [], [], None, None
@@ -143,7 +245,8 @@ def nlp_evaluation(state) -> dict:
                 best = {"algorithm": candidate.algorithm, "pipe": pipe, "terms": terms, "mistakes": mistakes}
             if terms and explained is None:  # the best model that can show its words (embeddings cannot)
                 explained = {"algorithm": candidate.algorithm, "label": algo.label, "rank": rank, "terms": terms}
-            details = {"top_terms": terms, "mistakes": mistakes}
+            details = {"top_terms": terms, "mistakes": mistakes,
+                       **({"remote": candidate.details["remote"]} if (candidate.details or {}).get("remote") else {})}
             if algo.representation == "setfit":
                 tuned = pipe.named_steps["features"].named_transformers_["text"]
                 details["fine_tuning"] = {"steps": tuned.steps_, "pairs": tuned.pairs_, "epochs": tuned.epochs_}

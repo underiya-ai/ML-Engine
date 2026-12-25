@@ -11,6 +11,7 @@ an edit passes the same rules as an agent's plan.
 import pandas as pd
 
 from app.ml import hyperparams as HP
+from app.agents import remote_plan
 from app.agents.graph import context
 from app.agents.graph.profiler import TABLE_MIN_UNIQUE, column_kind, id_column_ok, label_candidate
 from app.agents.tabular import training_support as support
@@ -252,29 +253,8 @@ def training_payload(state) -> dict:
 
 
 def _validate_where(state, plan: dict, shortlist: dict, errors: list) -> None:
-    where = plan.get("where") or {}
-    if not isinstance(where, dict):
-        errors.append({"column": "where", "reason": "where must map a model to 'cpu' or 'kaggle'"})
-        plan["where"] = {}
-        return
-    clean = {}
-    for key, value in where.items():
-        if value not in WHERE:
-            errors.append({"column": f"where.{key}", "reason": "must be 'cpu' or 'kaggle'"})
-        elif key not in plan["models"]:
-            continue                                   # a model that was unticked: ignore its choice
-        elif value == "kaggle" and (shortlist.get(key) or {}).get("kind") != "gnn":
-            errors.append({"column": f"where.{key}", "reason": "only graph neural networks can run on a remote GPU"})
-        elif value == "kaggle":
-            clean[key] = "kaggle"
-    plan["where"] = clean
-    consent = plan.get("remote_consent") is True
-    plan["remote_consent"] = consent and bool(clean)
-    if clean and not consent:
-        errors.append({"column": "remote_consent",
-                       "reason": "tick the box that allows uploading the training data to your Kaggle account"})
-    if clean and not remote_access.workspace_allows(state):
-        errors.append({"column": "where", "reason": remote_access.REMOTE_OFF})
+    remote_plan.validate_where(state, plan, lambda k: (shortlist.get(k) or {}).get("kind") == "gnn",
+                               "graph neural networks", errors)
 
 
 def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
@@ -305,8 +285,7 @@ def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
     return plan, errors
 
 
-def uses_remote(plan: dict) -> bool:
-    return any(v == "kaggle" for v in (plan.get("where") or {}).values())
+uses_remote = remote_plan.uses_remote
 
 
 # --- communities -----------------------------------------------------------------------

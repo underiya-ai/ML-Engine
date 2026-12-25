@@ -242,6 +242,37 @@ class SetFitText(BaseEstimator, TransformerMixin):
         return np.asarray([f"tuned_{i}" for i in range(pretrained.EMBEDDERS[self.model_key].dim)], dtype=object)
 
 
+class RemoteSetFitText(SetFitText):
+    """A model fine-tuned on a remote GPU (Phase 7R2): fit() loads the downloaded weights into the
+    server's own copy of the pinned model (hash checked) and never fine-tunes again."""
+
+    def __init__(self, columns: list[str], model_key: str = "minilm_en", weights: str | None = None,
+                 sha256: str | None = None, steps: int | None = None, pairs: int | None = None,
+                 epochs: float | None = None, max_seconds: float = SETFIT_MAX_SECONDS):
+        self.columns = columns
+        self.model_key = model_key
+        self.weights = weights
+        self.sha256 = sha256
+        self.steps = steps
+        self.pairs = pairs
+        self.epochs = epochs
+        self.max_seconds = max_seconds       # kept so the trainer's set_params works; unused
+
+    def fit(self, X, y=None):
+        from app.ml.graph.remote import sha256 as file_hash
+        from app.ml.nlp import remote
+
+        path = Path(self.weights or "")
+        if not path.is_file():
+            raise remote.WeightsRejected("the downloaded weights are missing; retry the training step")
+        if file_hash(path) != self.sha256:
+            raise remote.WeightsRejected("the downloaded weights changed since training")
+        self.model_ = remote.load_finetuned(self.model_key, path)
+        self.revision_ = pretrained.EMBEDDERS[self.model_key].revision
+        self.steps_, self.pairs_, self.epochs_ = self.steps, self.pairs, self.epochs
+        return self
+
+
 def setfit_seconds(rows: int) -> float:
     """Rough CPU time of one fine-tuning fit (measured: ~0.2 s per batch of 16 pairs) plus encoding."""
     pairs = min(SETFIT_MAX_PAIRS, rows * SETFIT_PAIRS_PER_TEXT)

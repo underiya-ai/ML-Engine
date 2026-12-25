@@ -48,6 +48,7 @@ def _limit_threads() -> None:
     for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ.setdefault(var, str(cpus))
     os.environ["AML_WORKER_CPUS"] = str(cpus)
+    os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")  # see app/ml/nlp/pretrained.py
 
 
 def sweep() -> None:

@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     nlp_model_dir: Path | None = None
     nlp_embed_max_rows: int = 50_000    # above this, embedding models are left out by the rules
     nlp_setfit_max_rows: int = 20_000   # above this, the fine-tuned model is left out by the rules
+    nlp_setfit_remote_max_rows: int = 100_000  # the same on a remote GPU (Phase 7R2)
     graph_max_edges: int = 2_000_000     # a larger edge list stops at the graph review with a clear message
     graph_gnn_max_edges: int = 500_000   # above this, GNNs are left out by the rules (user may still pick them)
     graph_link_top_nodes: int = 1_000    # new-link suggestions are written for this many most active nodes
@@ -83,7 +84,7 @@ class Settings(BaseSettings):
     remote_poll_seconds: float = 15.0
     remote_queue_minutes: int = 20        # extra wait on top of the training budget (Kaggle queue + start)
     remote_call_timeout_seconds: int = 300  # one Kaggle API call (upload / download may be slow)
-    remote_max_output_mb: int = 200       # larger result files are refused
+    remote_max_output_mb: int = 512       # larger result files are refused
     kaggle_accelerator: str = "NvidiaTeslaT4"
 
     # HTTP

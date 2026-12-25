@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { HyperparamPanel, useHyperparams, withHyperparams } from "./hyperparams";
+import { RemoteCell, RemoteHeader, RemoteNotes, useRemoteChoice } from "./remoteChoice";
 import { Badge, Card } from "./ui";
 import { changes, Source } from "./tsApprovals";
 
@@ -333,6 +334,7 @@ export function NlpTrainingEditor({ payload, decide, footer }) {
   const [models, setModels] = useState(() => new Set(payload.models || []));
   const [metric, setMetric] = useState(payload.metric);
   const [budget, setBudget] = useState(payload.budget_minutes);
+  const choice = useRemoteChoice(payload, models);
   useEffect(() => {
     setModels(new Set(payload.models || []));
     setMetric(payload.metric);
@@ -361,6 +363,7 @@ export function NlpTrainingEditor({ payload, decide, footer }) {
               <th>Reads text by</th>
               <th>Why</th>
               <th>Est. time</th>
+              <RemoteHeader choice={choice} />
             </tr>
           </thead>
           <tbody>
@@ -378,6 +381,7 @@ export function NlpTrainingEditor({ payload, decide, footer }) {
                 </td>
                 <td className="text-ink-2 text-sm">{m.agent_reason || m.reasons?.join("; ") || "-"}</td>
                 <td className="text-ink-2">{m.estimate_seconds < 1 ? "< 1 s" : `~${Math.round(m.estimate_seconds)} s`}</td>
+                <RemoteCell choice={choice} model={m} models={models} />
               </tr>
             ))}
           </tbody>
@@ -402,11 +406,12 @@ export function NlpTrainingEditor({ payload, decide, footer }) {
           <input type="number" min={low} max={high} value={budget ?? ""} onChange={(e) => setBudget(Number(e.target.value))} />
         </label>
       </div>
+      <RemoteNotes choice={choice} what="these texts" />
       {payload.notes?.length > 0 && <p className="muted text-sm">{payload.notes.join(" · ")}</p>}
       {footer(
         "Start training",
-        () => decide({ action: "approve", plan: withHyperparams({ models: [...models], metric, budget_minutes: budget }, hp, models) }),
-        `${models.size} model(s) · ${budget} min`
+        () => decide({ action: "approve", plan: withHyperparams({ models: [...models], metric, budget_minutes: budget, ...choice.plan }, hp, models) }),
+        `${models.size} model(s) · ${budget} min${choice.summary}`
       )}
     </Card>
   );

@@ -85,7 +85,7 @@ class FakeProvider:
         return "ready" if ref in self.uploads else "error"
 
     def submit(self, creds: Credentials, folder: Path, slug: str, code_file: str, datasets: list[str],
-               timeout_seconds: int) -> Submission:
+               timeout_seconds: int, internet: bool = False) -> Submission:
         user = self._user(creds, "submit")
         ref = f"{user}/{slug}"
         workdir = self._root() / "runs" / user / f"{slug}-{uuid.uuid4().hex[:6]}"
@@ -94,7 +94,7 @@ class FakeProvider:
             shutil.copytree(self.uploads[dataset], workdir / "input" / dataset.split("/", 1)[1])
         shutil.copy2(folder / code_file, workdir / code_file)
         self.runs[ref] = {"workdir": workdir, "code": code_file, "polls": 0, "state": QUEUED, "message": None,
-                          "timeout": timeout_seconds, "datasets": list(datasets)}
+                          "timeout": timeout_seconds, "datasets": list(datasets), "internet": bool(internet)}
         return Submission(kernel_ref=ref, url=f"https://www.kaggle.com/code/{ref}")
 
     def _execute(self, run: dict) -> None:
@@ -102,7 +102,9 @@ class FakeProvider:
         out = workdir / "working"
         out.mkdir(exist_ok=True)
         env = {"MLE_INPUT_ROOT": str(workdir / "input"), "MLE_OUTPUT_DIR": str(out), "PYTHONIOENCODING": "utf-8"}
-        env.update({key: os.environ[key] for key in ("SYSTEMROOT", "PATH", "TEMP", "TMP") if key in os.environ})
+        # MLE_MODEL_DIR: tests give the NLP template a local model instead of the internet
+        env.update({key: os.environ[key] for key in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "MLE_MODEL_DIR")
+                    if key in os.environ})
         try:
             done = subprocess.run([sys.executable, "-I", str(workdir / run["code"])], env=env, capture_output=True,
                                   text=True, timeout=max(run["timeout"], 30) + 60, encoding="utf-8",

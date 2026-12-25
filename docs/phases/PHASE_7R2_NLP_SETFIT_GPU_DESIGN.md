@@ -1,6 +1,6 @@
 # Phase 7R2: NLP fine-tuning (SetFit) on Kaggle GPU — Design
 
-Status: design, approval baaki (20 Dec 2026).
+Status: implemented (25 Dec 2026). Asli T4 run user ke account pe baaki.
 Pichhle phases: [PHASE_7C_NLP_DESIGN.md](PHASE_7C_NLP_DESIGN.md) (SetFit CPU pe), [PHASE_7R_REMOTE_GPU_DESIGN.md](PHASE_7R_REMOTE_GPU_DESIGN.md) (Kaggle runner, graph GNN).
 
 User ke faisle (20 Dec 2026):
@@ -90,3 +90,23 @@ server: download -> check (names, shapes, sizes; no pickle)
 
 - Saare tests pass, CPU wala SetFit pehle jaisa.
 - Asli Kaggle T4 run user ke account pe: SetFit ka CV score, holdout score aur saved model, aur `/predict` kaam kare.
+
+## 9. Implementation plan (25 Dec 2026, 7H ke baad)
+
+7H ke baad do badlaav: SetFit ki user wali settings (`lr`, `pairs_per_text`, `max_pairs`, `batch`) Kaggle pe bhi jaayengi, aur Kaggle run CPU models ke saath-saath chalega.
+
+| # | Kadam | Safety check |
+|---|---|---|
+| P1 | `ml/nlp/remote.py`: package banana. Training split ke joined + masked texts (`texts.jsonl`), integer labels, Trainer ke **wahi** 3 folds (indices), har fold ke aur final ke contrastive pairs (server ka `contrastive_pairs`, user ki settings ke saath), aur `config.json` (repo, pinned revision, lr, batch, max tokens 256, seconds). | Test: holdout ka koi text ya label package mein nahi; class names nahi; extra columns nahi. |
+| P2 | Template `templates/nlp_setfit.py`: sirf `torch` + `transformers` + `safetensors`. MiniLM `from_pretrained(repo, revision)` se (tests mein `MLE_MODEL_DIR` local folder). Mean pooling + cosine MSE loss (CPU wale `SetFitText` jaisa). Har fold: copy, fine-tune, saare training texts encode (normalised) → `emb_k.npy` float16. Final: fine-tune → `model.safetensors`. Har kadam ke baad time check. Log `train_log.json`. | Fixed script, kabhi generate nahi hota. Time khatam ho to jitna bana utna likhe aur log mein bataye. |
+| P3 | Wapas aane pe check: `emb_k.npy` `np.load(allow_pickle=False)`, shape `(n_train, 384)`, finite. Weights `safetensors.torch.load_file` (pickle nahi), har key aur shape server ki local MiniLM copy se match, phir `load_state_dict(strict=True)`. | Test: key kam, shape galat, NaN: sab refuse. |
+| P4 | Server pe CV: fold k ka classifier (LogReg + extra columns, wahi pipeline) fold k ke embeddings pe train, fold-val pe score. Text ki jagah ek `LookupText` transformer jo joined text se embedding deta hai. Leaderboard ka CV score yahi. | Score server ka, Kaggle ka koi number use nahi. |
+| P5 | Final model: `RemoteSetFitText` (SetFitText jiska `fit` dobara fine-tune nahi karta; `model_` = local MiniLM + downloaded weights). Evaluation mein holdout yahan encode aur score. Bundle aur `/predict` pehle jaisa. | Test: evaluation mein fine-tune dobara nahi hota. |
+| P6 | Parallel: SetFit Kaggle pe ek background thread mein shuru, CPU models saath mein train. Aakhir mein thread ka intezaar (Stop ke saath), phir P4. Thread ki galti = sirf SetFit "failed", reason ke saath. | Stop pe Kaggle run aur data delete (7R runner). |
+| P7 | Gate: `where` / `remote_consent` (graph wala validation ek shared jagah, `agents/remote_plan.py`). Kaggle sirf `nlp_setfit` ke liye. Kaggle pe 100k rows tak, CPU pe 20k. Agent suggest kare jab CPU andaza 180 s se zyada ho. Local MiniLM na ho to Kaggle bhi refuse. | Graph ke purane tests bina badlaav pass. |
+| P8 | Kaggle notebook `enable_internet=True` sirf is run ke liye. Output limit 512 MB. | Graph runs mein internet band. |
+| P9 | Frontend: NLP training approval mein graph wala "CPU / Kaggle GPU" chooser + consent (shared component). | Build + ek nazar. |
+| P10 | Tests offline: ek **chhota random BERT** (transformers se banaya, ~1 MB) MiniLM ki jagah, taaki fake Kaggle template ko sach mein chala sake bina download ke. Asli MiniLM wale tests sirf tab jab wo install ho. | Network kabhi nahi. |
+| P11 | Notes + PDF + journey. Phir user ka asli T4 run. | |
+
+**User ko asli run se pehle:** server pe `python -m scripts.download_models` (MiniLM local hona chahiye, holdout encode karne ke liye), aur Kaggle account mein internet wale notebooks allowed (phone verified, pehle se hai).

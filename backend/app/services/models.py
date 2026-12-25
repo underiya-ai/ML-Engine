@@ -44,7 +44,7 @@ def _public_details(details: dict | None) -> dict:
 
 
 TRAINING_GATES = ("training_plan", "ts_training_plan", "anomaly_training_plan", "nlp_training_plan",
-                  "graph_training_plan")
+                  "graph_training_plan", "vision_training_plan")
 
 
 def _user_hyperparams(db: Session, workflow: Workflow) -> dict:

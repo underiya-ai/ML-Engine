@@ -2,8 +2,10 @@
 Saved image models. A normal classification bundle (so the registry, the model card and the
 UI work unchanged) with an extra "vision" part: the pinned backbone (key, repo, revision).
 
-The backbone weights are not copied into the bundle; the server's pinned copy is used, and a
-model whose backbone is missing or at another revision is refused with a clear message.
+The frozen backbone's weights are not copied into the bundle; the server's pinned copy is used,
+and a model whose backbone is missing or at another revision is refused with a clear message.
+A backbone fine-tuned on a remote GPU (Phase 7e2) keeps its weights inside the bundle (safetensors
+bytes + sha256, checked before every load), on top of the same pinned copy.
 A saved model only accepts image bytes, never a file path (see features.ImageEmbedding).
 """
 
@@ -46,7 +48,8 @@ def save(pipe, *, algorithm: str, label: str, classes: list, metric: str, direct
         "input_schema": [{"name": vision_models.IMAGE_COLUMN, "kind": "image", "example": None}],
         "library_versions": _versions(), "bundle_format": BUNDLE_FORMAT,
         "vision": {"backbone": {"key": backbone.key, "repo": backbone.repo, "revision": backbone.revision,
-                                "license": backbone.license}},
+                                "license": backbone.license},
+                   **({"fine_tuned": {"sha256": features.sha256, "where": "kaggle"}} if features.weights else {})},
     }
     final = directory / f"{algorithm}.joblib"
     fd, tmp = tempfile.mkstemp(dir=directory, suffix=".part")

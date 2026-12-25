@@ -3,15 +3,19 @@ Vision approval gates. Same contract as the other gates: approve, approve with e
 an edit passes the same rules as an agent's plan.
 
     vision_review         task, classes to keep, backbones, drop duplicates
-    vision_training_plan  models, metric, time budget, hyperparameters (Phase 7H)
+    vision_training_plan  models, metric, time budget, hyperparameters (Phase 7H), and where the
+                          fine-tuned models run (Kaggle GPU only, with consent; Phase 7e2)
     vision_clusters       number of groups, their names, share of odd images (explore only)
 """
 
+from app.agents import remote_plan
 from app.agents.tabular import training_support as support
 from app.agents.tabular.context import output
 from app.agents.vision import context, problem as vision_problem
 from app.ml import hyperparams as HP
-from app.ml.vision import explore as X, pretrained
+from app.core.config import get_settings
+from app.ml.vision import explore as X, models as vision_models, pretrained
+from app.services.remote_gpu import access as remote_access
 
 
 GATE_NODES = {
@@ -101,7 +105,24 @@ def proposed_training(state) -> dict:
     out, evidence = _selection(state)
     return {"models": [m["algorithm"] for m in out.get("models", [])],
             "metric": out.get("metric") or evidence.get("default_metric"),
-            "budget_minutes": support.DEFAULT_BUDGET_MINUTES, "hyperparams": {}}
+            "budget_minutes": support.DEFAULT_BUDGET_MINUTES, "hyperparams": {}, "where": {},
+            "remote_consent": False}
+
+
+REMOTE_NOTE = ("Runs on your own Kaggle account (free GPU quota, about 30 hours a week). Only the training images "
+               "are uploaded, shrunk to 256 px and saved again as JPEG (no file names, no class names, no photo "
+               "details); the hidden test images never leave this server and every score is computed here.")
+
+
+def _capable(shortlist: dict, key: str) -> bool:
+    return vision_models.is_finetuned(key) and not (shortlist.get(key) or {}).get("unavailable")
+
+
+def _remote_payload(state, evidence: dict) -> dict:
+    tuned = [s for s in evidence.get("shortlist", []) if s.get("remote_only") and not s["unavailable"]]
+    return remote_plan.payload([s["algorithm"] for s in tuned],
+                               [s["algorithm"] for s in tuned if not s["excluded_reason"]],
+                               REMOTE_NOTE, remote_access.workspace_allows(state))
 
 
 def training_payload(state) -> dict:
@@ -111,6 +132,8 @@ def training_payload(state) -> dict:
     for item in evidence.get("shortlist", []):
         warning = item["unavailable"] or (f"{item['excluded_reason']}; you can still choose it"
                                           if item["excluded_reason"] else None)
+        if item.get("remote_only") and not warning:
+            warning = "runs only on a Kaggle GPU (choose it under Run on)"
         options.append({**item, "selected": item["algorithm"] in chosen, "agent_reason": chosen.get(item["algorithm"]),
                         "warning": warning, "disabled": bool(item["unavailable"])})
     return {**proposed_training(state), "problem_type": "classification", "modality": "image",
@@ -118,11 +141,12 @@ def training_payload(state) -> dict:
             "model_options": HP.with_specs(options, "vision", "classification"),
             "metrics": evidence.get("metrics", []), "rows": evidence.get("rows"),
             "budget_range": [support.MIN_BUDGET_MINUTES, support.MAX_BUDGET_MINUTES],
-            "notes": evidence.get("notes", []), "features": context.features_report(state)}
+            "notes": evidence.get("notes", []), "features": context.features_report(state),
+            "remote": _remote_payload(state, evidence)}
 
 
 def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
-    keys = ("models", "metric", "budget_minutes", "hyperparams")
+    keys = ("models", "metric", "budget_minutes", "hyperparams", "where", "remote_consent")
     plan = {**proposed_training(state), **{k: v for k, v in (edits or {}).items() if k in keys and v is not None}}
     _, evidence = _selection(state)
     shortlist = {s["algorithm"]: s for s in evidence.get("shortlist", [])}
@@ -143,6 +167,15 @@ def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
         errors.append({"column": "budget_minutes",
                        "reason": f"budget must be {support.MIN_BUDGET_MINUTES}-{support.MAX_BUDGET_MINUTES} minutes"})
     HP.check_plan(plan, "vision", "classification", {k: s["label"] for k, s in shortlist.items()}, errors)
+    remote_plan.validate_where(state, plan, lambda k: _capable(shortlist, k), "the fine-tuned image models", errors)
+    for key in models:
+        if vision_models.is_finetuned(key) and plan["where"].get(key) != "kaggle":
+            errors.append({"column": f"where.{key}",
+                           "reason": f"{shortlist.get(key, {}).get('label', key)} needs a GPU: choose Kaggle GPU for it"})
+    images = evidence.get("rows") or 0
+    limit = get_settings().image_zip_max_images
+    if any(v == "kaggle" for v in plan["where"].values()) and images > limit:
+        errors.append({"column": "where", "reason": f"{images:,} images is more than the {limit:,} a Kaggle run takes"})
     return plan, errors
 
 

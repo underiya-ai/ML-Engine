@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { RemoteCell, RemoteHeader, RemoteNotes, useRemoteChoice } from "./remoteChoice";
 import { api } from "../api";
 import { HyperparamPanel, useHyperparams, withHyperparams } from "./hyperparams";
 import { Badge, Card } from "./ui";
@@ -213,9 +214,16 @@ export function VisionTrainingEditor({ payload, decide, footer }) {
     setMetric(payload.metric);
     setBudget(payload.budget_minutes);
   }, [payload]);
+  const choice = useRemoteChoice(payload, models);
   const total = useMemo(() => options.filter((m) => models.has(m.algorithm)).reduce((s, m) => s + (m.estimate_seconds || 0), 0), [options, models]);
   const [low, high] = payload.budget_range || [1, 60];
   const features = payload.features || {};
+  // A fine-tuned model runs only on the Kaggle GPU: ticking it also chooses Kaggle for it
+  const toggle = (m) => {
+    const next = new Set(toggled([...models], m.algorithm));
+    if (m.remote_only && next.has(m.algorithm)) choice.setWhere({ ...choice.where, [m.algorithm]: "kaggle" });
+    setModels(next);
+  };
 
   return (
     <Card
@@ -238,20 +246,31 @@ export function VisionTrainingEditor({ payload, decide, footer }) {
               <th>Model</th>
               <th>Why</th>
               <th>Est. time</th>
+              <RemoteHeader choice={choice} />
             </tr>
           </thead>
           <tbody>
             {options.map((m) => (
               <tr key={m.algorithm} className={m.disabled ? "opacity-50" : ""}>
                 <td>
-                  <input type="checkbox" aria-label={m.label} disabled={m.disabled} checked={models.has(m.algorithm)} onChange={() => setModels(new Set(toggled([...models], m.algorithm)))} />
+                  <input
+                    type="checkbox"
+                    aria-label={m.label}
+                    disabled={m.disabled || (m.remote_only && !choice.ready && !models.has(m.algorithm))}
+                    checked={models.has(m.algorithm)}
+                    onChange={() => toggle(m)}
+                  />
                 </td>
                 <td>
                   <strong>{m.label}</strong> {m.selected && <Badge tone="blue">agent pick</Badge>}
                   {m.warning && <div className="text-warning text-xs">▲ {m.warning}</div>}
                 </td>
                 <td className="text-ink-2 text-sm">{m.agent_reason || m.reasons?.join("; ") || "-"}</td>
-                <td className="text-ink-2">{m.estimate_seconds < 1 ? "< 1 s" : `~${Math.round(m.estimate_seconds)} s`}</td>
+                <td className="text-ink-2">
+                  {m.estimate_seconds < 1 ? "< 1 s" : m.estimate_seconds >= 120 ? `~${Math.round(m.estimate_seconds / 60)} min` : `~${Math.round(m.estimate_seconds)} s`}
+                  {m.remote_only && <div className="text-xs">on the GPU</div>}
+                </td>
+                <RemoteCell choice={choice} model={m} models={models} />
               </tr>
             ))}
           </tbody>
@@ -277,10 +296,11 @@ export function VisionTrainingEditor({ payload, decide, footer }) {
         </label>
       </div>
       {payload.notes?.length > 0 && <p className="muted text-sm">{payload.notes.join(" · ")}</p>}
+      <RemoteNotes choice={choice} what="these images" />
       {footer(
         "Start training",
-        () => decide({ action: "approve", plan: withHyperparams({ models: [...models], metric, budget_minutes: budget }, hp, models) }),
-        `${models.size} model(s) · ${budget} min`,
+        () => decide({ action: "approve", plan: withHyperparams({ models: [...models], metric, budget_minutes: budget, ...choice.plan }, hp, models) }),
+        `${models.size} model(s) · ${budget} min${choice.summary}`,
       )}
     </Card>
   );

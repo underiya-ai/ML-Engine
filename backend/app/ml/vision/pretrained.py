@@ -119,3 +119,69 @@ def features(model, pixels) -> "np.ndarray":
         if pooled is None:
             pooled = out.last_hidden_state[:, 0]
         return pooled.reshape(pooled.shape[0], -1).float().numpy()
+
+
+# --- a backbone fine-tuned on a remote GPU (Phase 7e2) ------------------------------------------
+
+class WeightsRejected(Exception):
+    pass
+
+
+_tuned: dict[tuple[str, str], tuple] = {}
+_TUNED_MAX = 2
+
+
+def weights_sha256(blob: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(blob).hexdigest()
+
+
+def check_state(model, state: dict) -> None:
+    """Every name and shape of the server's own model, finite values: else WeightsRejected."""
+    import torch
+
+    expected = {k: tuple(v.shape) for k, v in model.state_dict().items()}
+    if set(state) != set(expected):
+        missing, extra = sorted(set(expected) - set(state))[:5], sorted(set(state) - set(expected))[:5]
+        raise WeightsRejected(f"the weights do not match the model (missing {missing}, unexpected {extra})")
+    for key, shape in expected.items():
+        if tuple(state[key].shape) != shape:
+            raise WeightsRejected(f"'{key}' has shape {tuple(state[key].shape)}, the model needs {shape}")
+        if state[key].is_floating_point() and not torch.isfinite(state[key]).all():
+            raise WeightsRejected(f"'{key}' contains NaN or infinite values")
+
+
+def load_tuned(key: str, blob: bytes, sha256: str):
+    """(model, preprocess): the server's pinned copy of `key` with fine-tuned weights (safetensors
+    bytes, hash checked, strict). Never a pickle; the architecture is always ours."""
+    import copy
+
+    from safetensors.torch import load as load_bytes
+
+    if weights_sha256(blob) != sha256:
+        raise WeightsRejected("the fine-tuned weights changed since training")
+    with _lock:
+        cached = _tuned.get((key, sha256))
+    if cached is not None:
+        return cached
+    base, prep = load(key)
+    try:
+        state = load_bytes(blob)
+    except Exception as exc:  # noqa: BLE001 - not a safetensors file
+        raise WeightsRejected(f"the result file is not valid weights ({type(exc).__name__})")
+    model = copy.deepcopy(base)
+    check_state(model, state)
+    model.load_state_dict(state, strict=True)
+    model.eval()
+    with _lock:
+        if len(_tuned) >= _TUNED_MAX:
+            _tuned.pop(next(iter(_tuned)))
+        _tuned[(key, sha256)] = (model, prep)
+    return model, prep
+
+
+def dim_of(key: str) -> int:
+    """The width of the pooled vector, read from the installed model's own config.json."""
+    config = json.loads((shared.folder(key) / "config.json").read_text(encoding="utf-8"))
+    return int(config.get("hidden_size") or (config.get("hidden_sizes") or [BACKBONES[key].dim])[-1])

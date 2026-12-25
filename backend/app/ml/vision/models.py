@@ -1,8 +1,11 @@
 """
-Image model registry: each candidate = a frozen pretrained backbone + a classifier on top.
+Image model registry: each candidate = a pretrained backbone + a classifier on top.
 Search spaces are fixed here; an LLM never writes hyperparameters.
 
     ImageEmbedding (backbone, nothing learned) -> classifier (Logistic Regression / LightGBM)
+
+Phase 7e2: "fine-tuned" candidates train the backbone itself on the user's Kaggle GPU (never on
+CPU); the server then uses the returned weights and fits the Logistic Regression here.
 """
 
 from dataclasses import dataclass
@@ -30,7 +33,7 @@ class VisionAlgorithm:
     note: str = ""
     tunable: bool = True
     problems: tuple[str, ...] = ("classification",)
-    representation: str = "embedding"
+    representation: str = "embedding"        # embedding (frozen) | finetuned (remote GPU only)
 
     @property
     def needs(self) -> tuple[str, ...]:
@@ -80,6 +83,10 @@ def _algorithms() -> list[VisionAlgorithm]:
         out.append(VisionAlgorithm(f"vision_{backbone.key}_lightgbm", f"{short} + LightGBM", backbone.key,
                                    "boosting", _lgbm, _space_lgbm,
                                    note="trees on the pretrained features: can find non-linear patterns"))
+        out.append(VisionAlgorithm(f"vision_{backbone.key}_finetuned", f"Fine-tuned {short}", backbone.key,
+                                   "linear", _logreg, _space_logreg, tunable=False, representation="finetuned",
+                                   note="trains the whole model on your images on a Kaggle GPU; "
+                                        "often the most accurate"))
     return out
 
 
@@ -90,8 +97,15 @@ def for_backbones(backbones: list[str]) -> list[VisionAlgorithm]:
     return [a for a in ALGORITHMS.values() if a.backbone in backbones]
 
 
+def is_finetuned(algorithm: str) -> bool:
+    algo = ALGORITHMS.get(algorithm)
+    return bool(algo) and algo.representation == "finetuned"
+
+
 def build(algorithm: str, params: dict, *, seed: int, n_jobs: int, cache_file: str | None = None,
-          root: str | None = None) -> Pipeline:
+          root: str | None = None, weights: bytes | None = None, sha256: str | None = None) -> Pipeline:
     algo = ALGORITHMS[algorithm]
-    return Pipeline([("features", ImageEmbedding(IMAGE_COLUMN, algo.backbone, cache_file, root)),
+    if algo.representation == "finetuned" and weights is None:
+        raise ValueError(f"{algo.label} is trained on a remote GPU; its weights are missing")
+    return Pipeline([("features", ImageEmbedding(IMAGE_COLUMN, algo.backbone, cache_file, root, weights, sha256)),
                      ("model", algo.make(_model_params(params), seed, n_jobs))])

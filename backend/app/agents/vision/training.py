@@ -10,12 +10,15 @@ Explore (no labels):
     vision_explore_output  the approved k and outlier share: new version "images_clusters"
 """
 
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from app.agents import remote_plan
 from app.agents.base import step_run
 from app.agents.tabular import training as shared
 from app.agents.tabular.context import output
@@ -23,11 +26,15 @@ from app.agents.vision import context
 from app.core.config import get_settings
 from app.core.json_utils import to_jsonable
 from app.jobs import events, signals
+from app.jobs.signals import JobStopped
 from app.ml import evaluate as ml_eval, metrics as M
 from app.ml.data import seed_for
 from app.ml.train import Result, TrainingPlan
 from app.ml.vision import bundle as vision_bundle, explore as X, features as F, models as vision_models
-from app.ml.vision import train as VT
+from app.ml.graph.remote import RemoteContext
+from app.ml.vision import remote as VR, train as VT
+from app.services.remote_gpu import access as remote_access
+from app.services.remote_gpu.provider import get_provider
 from app.services.storage import get_storage
 from app.services.tabular_io import write_table
 
@@ -53,6 +60,98 @@ def _trainer(state, data, plan: TrainingPlan, on_result=lambda r: None, step: st
                             should_stop=lambda: signals.stop_reason(state.workflow_id), cache_files=caches)
 
 
+def _remote_root(state) -> Path:
+    return remote_plan.remote_root(state.output_dir)
+
+
+class _RemoteFinetune:
+    """Fine-tuning on the approver's Kaggle GPU (Phase 7e2), in a thread while the frozen models train
+    here. Several fine-tuned models run one after another (a free account has few GPU sessions)."""
+
+    def __init__(self, state, data, splits, models: list[str], hyper: dict, seconds: float):
+        self.state, self.data, self.splits, self.models, self.hyper = state, data, splits, models, hyper
+        self.seconds = seconds
+        self.results: dict[str, tuple] = {}         # algorithm -> ("ok", info, seconds) | ("error", exc, seconds)
+        self.stopped: BaseException | None = None
+        self.thread = threading.Thread(target=self._run, name="remote-vision", daemon=True)
+
+    def _run(self) -> None:
+        from app.ml import hyperparams as HP
+
+        try:
+            if not remote_access.workspace_allows(self.state):
+                raise RuntimeError(remote_access.REMOTE_OFF + " Retry after it is on, or start a new run on CPU.")
+            creds = remote_access.approver_credentials(self.state, "vision_training_plan")
+            details = remote_plan.Details(self.state)
+            ctx = RemoteContext(provider=get_provider(), creds=creds, root=_remote_root(self.state),
+                                run_id=self.state.workflow_id.replace("-", "")[:8], load_state=details.remote,
+                                save_state=details.save_remote, on_event=_events(self.state, "vision_training"),
+                                should_stop=lambda: signals.stop_reason(self.state.workflow_id))
+        except BaseException as exc:  # noqa: BLE001 - every model reports it
+            self.results = {m: ("error", exc, 0.0) for m in self.models}
+            return
+        d = self.data
+        for algorithm in self.models:
+            started = time.perf_counter()
+            try:
+                info = VR.train(ctx, algorithm, d.X_train[vision_models.IMAGE_COLUMN].tolist(), d.y_train.to_numpy(),
+                                self.splits, len(d.classes), d.seed, HP.fixed_values(self.hyper.get(algorithm)),
+                                self.seconds)
+                self.results[algorithm] = ("ok", info, time.perf_counter() - started)
+            except JobStopped as exc:
+                self.stopped = exc
+                return
+            except BaseException as exc:  # noqa: BLE001 - only this model fails
+                self.results[algorithm] = ("error", exc, time.perf_counter() - started)
+
+    def start(self) -> "_RemoteFinetune":
+        self.thread.start()
+        return self
+
+    def wait(self) -> None:
+        while self.thread.is_alive():          # a Stop reaches the runner through should_stop
+            self.thread.join(2)
+
+
+def _finish_remote(state, data, job: _RemoteFinetune, metric: str) -> None:
+    if job.stopped is not None:
+        raise job.stopped
+    for algorithm in job.models:
+        label = vision_models.ALGORITHMS[algorithm].label
+        kind, value, seconds = job.results.get(algorithm, ("error", RuntimeError("the remote run did not start"), 0))
+        try:
+            if kind == "error":
+                raise value
+            info = value
+            output = VR.resolve(_remote_root(state), info["output"])
+            dim = vision_models.pretrained.dim_of(vision_models.ALGORITHMS[algorithm].backbone)
+            embeddings = VR.fold_embeddings(output, len(job.splits), len(data.X_train), dim)
+            mean, std = VR.cv_score(algorithm, info["settings"] | VR.classifier_params(
+                _fixed(job.hyper, algorithm)), data.y_train.to_numpy(), embeddings, job.splits, metric,
+                len(data.classes), data.seed)
+        except JobStopped:
+            raise
+        except Exception as exc:  # noqa: BLE001 - only this model fails
+            reason = f"{type(exc).__name__}: {str(exc)[:300]}"
+            shared._upsert(state, algorithm, status="failed", reason=reason, metric=metric,
+                           fit_seconds=round(seconds, 2))
+            events.emit_for(state, f"{label} (Kaggle GPU) failed: {reason}", step="vision_training", level="warning")
+            continue
+        params = {**info["settings"], **VR.classifier_params(_fixed(job.hyper, algorithm)), "where": "kaggle",
+                  "device": info["device"]}
+        shared._upsert(state, algorithm, status="trained", reason=None, metric=metric,
+                       cv_mean=M.to_display(metric, mean), cv_std=std, baseline_score=M.to_display(metric, mean),
+                       params=params, trials=1, fit_seconds=round(seconds, 2))
+        events.emit_for(state, f"{label} (Kaggle GPU, {info['device']}): {metric} {M.to_display(metric, mean):.4f} "
+                               f"(±{std:.4f}), scored here on the same folds", step="vision_training",
+                        level="progress", data={"algorithm": algorithm, "score": M.to_display(metric, mean)})
+
+
+def _fixed(hyper: dict, algorithm: str) -> dict:
+    from app.ml import hyperparams as HP
+    return HP.fixed_values((hyper or {}).get(algorithm))
+
+
 def vision_training(state) -> dict:
     plan = context.training_plan(state)
     metric = plan["metric"]
@@ -76,9 +175,29 @@ def vision_training(state) -> dict:
                            cv_std=result.best_std, baseline_score=M.to_display(metric, result.baseline),
                            params=result.params, trials=result.trials, fit_seconds=round(result.seconds, 2))
 
-        trainer = _trainer(state, data, TrainingPlan(todo, metric, FOLDS, budget, plan.get("hyperparams") or {}),
-                           on_result)
-        results = trainer.run() if todo else {}
+        where = plan.get("where") or {}
+        remote = [m for m in todo if vision_models.is_finetuned(m) and where.get(m) == "kaggle"]
+        cpu = [m for m in todo if not vision_models.is_finetuned(m)]
+        for algorithm in todo:
+            if vision_models.is_finetuned(algorithm) and algorithm not in remote:   # the gate never lets this through
+                shared._upsert(state, algorithm, status="failed", metric=metric,
+                               reason="a fine-tuned model needs a GPU: choose Kaggle GPU for it")
+        hyper = plan.get("hyperparams") or {}
+        trainer = _trainer(state, data, TrainingPlan(cpu, metric, FOLDS, budget, hyper), on_result)
+        job = None
+        if remote:
+            for algorithm in remote:
+                shared._upsert(state, algorithm, status="training", metric=metric, reason=None)
+            events.emit_for(state, f"{len(remote)} fine-tuned model(s): training on your Kaggle GPU while the "
+                                   "other models train here", step="vision_training")
+            job = _RemoteFinetune(state, data, trainer._splits(), remote, hyper, plan["budget_minutes"] * 60).start()
+        results = trainer.run() if cpu else {}
+        if job is not None:
+            if job.thread.is_alive():
+                events.emit_for(state, "Waiting for the remote GPU run to finish", step="vision_training")
+            job.wait()
+            _finish_remote(state, data, job, metric)
+            results.update({m: None for m in remote})
         rows = shared.candidates(state)
         summary = {"metric": metric, "problem_type": "classification", "budget_minutes": plan["budget_minutes"],
                    "trained": sorted(c.algorithm for c in rows if c.status == "trained"),
@@ -136,6 +255,18 @@ def vision_evaluation(state) -> dict:
         trainer = _trainer(state, data, TrainingPlan([], metric, FOLDS, 0), step="vision_evaluation")
         trained = sorted((c for c in shared.candidates(state) if c.status == "trained" and c.cv_mean is not None),
                          key=shared._sort_key(metric))
+        for candidate in trained:      # Phase 7e2: a backbone fine-tuned on a remote GPU is never trained again
+            result = ((candidate.details or {}).get("remote") or {}).get("result")
+            if result and vision_models.is_finetuned(candidate.algorithm):
+                key = vision_models.ALGORITHMS[candidate.algorithm].backbone
+                blob, digest = VR.read_weights(key, VR.resolve(_remote_root(state), result["weights"]))
+                if digest != result["sha256"]:
+                    raise VR.WeightsRejected("the fine-tuned weights changed since training")
+                trainer.remote[candidate.algorithm] = (blob, digest)
+                images_all = [*data.X_train[vision_models.IMAGE_COLUMN], *data.X_test[vision_models.IMAGE_COLUMN]]
+                F.precompute(images_all, key, Path(trainer.cache_for(candidate.algorithm)), Path(data.root),
+                             _events(state, "vision_evaluation"), lambda: signals.stop_reason(state.workflow_id),
+                             (blob, digest))
         model_dir = Path(state.output_dir) / "models"
         root = Path(get_storage().path("")).resolve()
         leaderboard, tracked, best = [], [], None
@@ -155,12 +286,16 @@ def vision_evaluation(state) -> dict:
                             "path": path})
             shared._upsert(state, candidate.algorithm, rank=rank, test_metrics=report,
                            details=to_jsonable({"mistakes": mistakes, "per_class": per_class,
-                                                "backbone": algo.backbone}),
+                                                "backbone": algo.backbone,
+                                                **({"remote": candidate.details["remote"]}
+                                                   if (candidate.details or {}).get("remote") else {})}),
                            artifact_key=Path(path).resolve().relative_to(root).as_posix(),
                            finished_at=datetime.now(timezone.utc))
             events.emit_for(state, f"{algo.label}: hidden test {metric} {report.get(metric)}", step="vision_evaluation")
             leaderboard.append({"rank": rank, "algorithm": candidate.algorithm, "label": algo.label,
-                                "family": algo.family, "representation": algo.backbone,
+                                "family": algo.family,
+                                "representation": f"{algo.backbone} (fine-tuned)" if algo.representation == "finetuned"
+                                else algo.backbone,
                                 "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std, "trials": candidate.trials,
                                 "fit_seconds": candidate.fit_seconds,
                                 "holdout": {k: v for k, v in report.items() if not isinstance(v, (dict, list))}})

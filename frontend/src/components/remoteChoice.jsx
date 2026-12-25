@@ -43,7 +43,10 @@ export function RemoteCell({ choice, model, models }) {
           disabled={!models.has(model.algorithm)}
           onChange={(e) => setWhere({ ...where, [model.algorithm]: e.target.value })}
         >
-          <option value="cpu">CPU</option>
+          {/* A model that only runs on a GPU (Phase 7e2 fine-tuning) has no CPU choice */}
+          <option value="cpu" disabled={model.remote_only}>
+            CPU{model.remote_only ? " (needs a GPU)" : ""}
+          </option>
           <option value="kaggle" disabled={!ready}>
             Kaggle GPU{ready ? "" : " (off)"}
           </option>
@@ -51,9 +54,10 @@ export function RemoteCell({ choice, model, models }) {
       ) : (
         <span className="text-ink-2 text-sm">CPU</span>
       )}
-      {remote.suggested?.includes(model.algorithm) && where[model.algorithm] !== "kaggle" && (
+      {remote.suggested?.includes(model.algorithm) && where[model.algorithm] !== "kaggle" && !model.remote_only && (
         <div className="text-xs text-brand-700">GPU suggested: slow on CPU</div>
       )}
+      {model.remote_only && !ready && <div className="text-xs text-ink-2">needs the free Kaggle GPU</div>}
     </td>
   );
 }

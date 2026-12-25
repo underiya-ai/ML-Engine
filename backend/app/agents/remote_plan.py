@@ -1,6 +1,6 @@
 """
 Remote GPU choices on a training approval, shared by every agent that can train on Kaggle
-(Phase 7R graph neural networks, Phase 7R2 fine-tuned MiniLM).
+(Phase 7R graph neural networks, Phase 7R2 fine-tuned MiniLM, Phase 7e2 fine-tuned image backbones).
 
     plan["where"]           model -> "cpu" | "kaggle" (missing = cpu)
     plan["remote_consent"]  the approver allows uploading the training data to their own account
@@ -16,7 +16,7 @@ from app.core.json_utils import to_jsonable
 from app.services.remote_gpu import access as remote_access
 
 WHERE = ("cpu", "kaggle")
-REMOTE_GATES = ("graph_training_plan", "nlp_training_plan")
+REMOTE_GATES = ("graph_training_plan", "nlp_training_plan", "vision_training_plan")
 
 
 def uses_remote(plan: dict) -> bool:

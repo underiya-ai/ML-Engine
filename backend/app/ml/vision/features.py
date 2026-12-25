@@ -44,10 +44,15 @@ def _bytes(source, root: Path | None) -> bytes:
     return path.read_bytes()
 
 
-def _encode(model_key: str, blobs: list[bytes]) -> np.ndarray:
+def ident(model_key: str, sha256: str | None = None) -> str:
+    """The cache identity: a fine-tuned backbone never shares vectors with the frozen one."""
+    return f"{model_key}@{sha256[:16]}" if sha256 else model_key
+
+
+def _encode(model_key: str, blobs: list[bytes], tuned: tuple[bytes, str] | None = None) -> np.ndarray:
     import torch
 
-    model, prep = pretrained.load(model_key)
+    model, prep = pretrained.load_tuned(model_key, *tuned) if tuned else pretrained.load(model_key)
     out = []
     for start in range(0, len(blobs), BATCH):
         batch = np.stack([prep(images.open_rgb(b)) for b in blobs[start:start + BATCH]])
@@ -57,27 +62,30 @@ def _encode(model_key: str, blobs: list[bytes]) -> np.ndarray:
     return vectors / np.where(norms == 0, 1, norms)
 
 
-def embed(sources: list, model_key: str, cache_file: Path | None = None, root: Path | None = None) -> np.ndarray:
-    """One unit-length vector per image (in order), from memory / the cache file when already computed."""
+def embed(sources: list, model_key: str, cache_file: Path | None = None, root: Path | None = None,
+          tuned: tuple[bytes, str] | None = None) -> np.ndarray:
+    """One unit-length vector per image (in order), from memory / the cache file when already computed.
+    tuned = (safetensors bytes, sha256) of a fine-tuned backbone (Phase 7e2), else the frozen one."""
     blobs = [_bytes(s, root) for s in sources]
     keys = [hashlib.sha256(b).hexdigest() for b in blobs]
+    name = ident(model_key, tuned[1] if tuned else None)
     if cache_file is not None and Path(cache_file).exists():
-        _load_cache(Path(cache_file), model_key)
+        _load_cache(Path(cache_file), name)
     with _memory_lock:
-        missing = sorted({k for k in keys if (model_key, k) not in _memory})
+        missing = sorted({k for k in keys if (name, k) not in _memory})
     if missing:
         by_key = dict(zip(keys, blobs))
-        vectors = _encode(model_key, [by_key[k] for k in missing])
+        vectors = _encode(model_key, [by_key[k] for k in missing], tuned)
         with _memory_lock:
             if len(_memory) + len(missing) > MEMORY_LIMIT:
                 _memory.clear()
-            _memory.update({(model_key, k): v for k, v in zip(missing, vectors)})
+            _memory.update({(name, k): v for k, v in zip(missing, vectors)})
         if cache_file is not None:
-            _save_cache(Path(cache_file), model_key, missing, vectors)
+            _save_cache(Path(cache_file), name, missing, vectors)
     with _memory_lock:
         if not keys:
             return np.zeros((0, 1), np.float32)
-        return np.vstack([_memory[(model_key, k)] for k in keys])
+        return np.vstack([_memory[(name, k)] for k in keys])
 
 
 def _load_cache(path: Path, model_key: str) -> None:
@@ -114,15 +122,16 @@ def cache_file(output_dir, model_key: str) -> Path:
 
 
 def precompute(paths: list[str], model_key: str, cache: Path, root: Path, on_event: Callable[..., None],
-               should_stop: Callable[[], str | None]) -> float:
+               should_stop: Callable[[], str | None], tuned: tuple[bytes, str] | None = None) -> float:
     """Embed every image once, in chunks, stoppable, with a real count in the run log."""
     started = time.perf_counter()
     label = pretrained.BACKBONES[model_key].label if model_key in pretrained.BACKBONES else model_key
+    label = f"{label} (fine-tuned)" if tuned else label
     for start in range(0, len(paths), CHUNK):
         reason = should_stop()
         if reason:
             raise JobStopped(reason)
-        embed(paths[start:start + CHUNK], model_key, cache, root)
+        embed(paths[start:start + CHUNK], model_key, cache, root, tuned)
         done = min(start + CHUNK, len(paths))
         on_event(f"{label}: {done:,} / {len(paths):,} images", level="progress",
                  data={"embedded": done, "total": len(paths), "model": model_key})
@@ -130,20 +139,29 @@ def precompute(paths: list[str], model_key: str, cache: Path, root: Path, on_eve
 
 
 class ImageEmbedding(BaseEstimator, TransformerMixin):
-    """The image column -> frozen backbone vectors (nothing is learned here)."""
+    """The image column -> backbone vectors (nothing is learned here). With `weights` (safetensors
+    bytes) and `sha256`, the backbone fine-tuned on a remote GPU (Phase 7e2) is used instead."""
 
     def __init__(self, column: str = "image", model_key: str = pretrained.DEFAULT, cache_file: str | None = None,
-                 root: str | None = None):
+                 root: str | None = None, weights: bytes | None = None, sha256: str | None = None):
         self.column, self.model_key, self.cache_file, self.root = column, model_key, cache_file, root
+        self.weights, self.sha256 = weights, sha256
 
     def fit(self, X, y=None):
         return self
 
+    def _tuned(self):
+        if self.weights is None:
+            return None
+        if not self.sha256:
+            raise pretrained.WeightsRejected("fine-tuned weights without their sha256")
+        return bytes(self.weights), self.sha256
+
     def transform(self, X):
         values = X[self.column].tolist() if hasattr(X, "columns") else list(X)
         return embed(values, self.model_key, Path(self.cache_file) if self.cache_file else None,
-                     Path(self.root) if self.root else None)
+                     Path(self.root) if self.root else None, self._tuned())
 
     def servable(self) -> "ImageEmbedding":
-        """For the registry: bytes only, no run-local cache file, no dataset folder."""
-        return ImageEmbedding(self.column, self.model_key)
+        """For the registry: bytes only, no run-local cache file, no dataset folder (weights kept)."""
+        return ImageEmbedding(self.column, self.model_key, weights=self.weights, sha256=self.sha256)

@@ -240,7 +240,8 @@ def test_trainer_scores_tiny_backbones_with_group_folds(tiny_backbones, tmp_path
     frame = pd.DataFrame(rows)
     data = VT.make_data(frame, target="label", groups=np.arange(40), root=folder, seed=1)
     events = []
-    trainer = VT.VisionTrainer(data, TrainingPlan(list(VM.ALGORITHMS), "accuracy", 3, 30), 1,
+    frozen = [k for k in VM.ALGORITHMS if not VM.is_finetuned(k)]
+    trainer = VT.VisionTrainer(data, TrainingPlan(frozen, "accuracy", 3, 30), 1,
                                on_event=lambda m, **k: events.append(m), on_result=lambda r: None,
                                should_stop=lambda: None, cache_files={k: str(tmp_path / f"{k}.npz") for k in
                                                                        ("dinov2_small", "resnet18")})
@@ -300,7 +301,12 @@ def test_classification_from_class_folders_to_predict_image(client, register, ti
     assert plan["kind"] == "vision_training_plan" and plan["features"]["images"] == 14 * 3 - 1
     options = {m["algorithm"]: m for m in plan["model_options"]}
     assert set(options) == {"vision_dinov2_small_logreg", "vision_dinov2_small_lightgbm", "vision_resnet18_logreg",
-                            "vision_resnet18_lightgbm"}
+                            "vision_resnet18_lightgbm", "vision_dinov2_small_finetuned", "vision_resnet18_finetuned"}
+    tuned = options["vision_resnet18_finetuned"]
+    assert tuned["remote_only"] and not tuned["selected"] and "fine-tuning gains little" in tuned["warning"]
+    assert {s["name"] for s in tuned["param_specs"]} == {"lr", "epochs", "batch", "flip", "m_C"}
+    error = _decide(client, alice, snap, expect=400, plan={"models": ["vision_resnet18_finetuned"]})
+    assert any("needs a GPU" in d["reason"] for d in error["error"]["details"])
     assert options["vision_dinov2_small_lightgbm"]["warning"] and options["vision_resnet18_logreg"]["param_specs"]
     models = ["vision_dinov2_small_logreg", "vision_resnet18_logreg"]
     done = _decide(client, alice, snap, plan={"models": models, "budget_minutes": 1,

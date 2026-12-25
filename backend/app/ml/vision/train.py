@@ -132,11 +132,22 @@ class VisionTrainer(Trainer):
                  cache_files: dict[str, str] | None = None):
         super().__init__(data, None, plan, n_jobs, on_event, on_result, should_stop)
         self.cache_files = cache_files or {}
+        self.remote: dict[str, tuple[bytes, str]] = {}    # Phase 7e2: algorithm -> (weights, sha256)
+
+    def cache_for(self, algorithm: str) -> str | None:
+        """The frozen backbone's cache file, or a file of its own for a fine-tuned backbone."""
+        backbone = self.registry[algorithm].backbone
+        frozen = self.cache_files.get(backbone)
+        if algorithm not in self.remote or frozen is None:
+            return frozen
+        # short name: run folders are deep and Windows paths stop at 260 characters
+        return str(Path(frozen).with_name(f"emb_{backbone}_t{self.remote[algorithm][1][:8]}.npz"))
 
     def _pipeline(self, algorithm: str, params: dict):
-        backbone = self.registry[algorithm].backbone
+        weights, digest = self.remote.get(algorithm, (None, None))
         return vision_models.build(algorithm, params, seed=self.data.seed, n_jobs=self.n_jobs,
-                                   cache_file=self.cache_files.get(backbone), root=self.data.root)
+                                   cache_file=self.cache_for(algorithm), root=self.data.root, weights=weights,
+                                   sha256=digest)
 
     def _splits(self):
         """Folds by duplicate group (stratified when every class has enough groups)."""

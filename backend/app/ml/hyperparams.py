@@ -116,6 +116,15 @@ SETFIT_SPECS = [
     _fixed("batch", "int", 16, 4, 128, note="pairs per training step"),
 ]
 
+VISION_FINETUNE_SPECS = [
+    _fixed("lr", "float", 3e-5, 1e-6, 1e-3, log=True, note="learning rate of the backbone (the new class layer uses 10x)"),
+    _fixed("epochs", "int", 8, 1, 30, note="passes over the training images"),
+    _fixed("batch", "int", 32, 8, 64, note="images per training step"),
+    {"name": "flip", "kind": "choice", "choices": [True, False], "default": True, "tunable": False,
+     "note": "mirror images left-right while training (switch off for text or arrows)"},
+    _fixed("m_C", "float", 4.0, 0.05, 50, log=True, note="Logistic Regression strength, fitted on the server"),
+]
+
 
 # A stand-in for a time-series context: a seasonal series with a trend, so the recorded spec
 # shows every parameter (on a series without a season the seasonal ones are simply not asked for).
@@ -337,6 +346,8 @@ def specs_for(agent: str, key: str, problem: str | None = None) -> list[dict]:
     if agent == "vision":
         from app.ml.vision.models import ALGORITHMS
         algo = ALGORITHMS.get(key)
+        if algo is not None and algo.representation == "finetuned":
+            return [dict(s) for s in VISION_FINETUNE_SPECS]
         return describe(algo.space, "classification") if algo else []
     raise ValueError(f"unknown agent {agent!r}")
 

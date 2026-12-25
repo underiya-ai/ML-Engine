@@ -9,10 +9,28 @@ backend/    FastAPI + SQLAlchemy + LangGraph (Python 3.12)
   scripts/    create_db.ps1, import_legacy_uploads.py
   tests/      pytest suite (needs a PostgreSQL test database)
 frontend/   React + Vite + Tailwind + TanStack Query + Zustand + Recharts
-docs/       PROJECT_JOURNEY.md, phases/PHASE_1_DESIGN.md ... PHASE_6_DESIGN.md, PHASE_7A_TIMESERIES_DESIGN.md, PHASE_7B_ANOMALY_DESIGN.md
+docs/       PROJECT_JOURNEY.md, phases/PHASE_1_DESIGN.md ... PHASE_6_DESIGN.md, PHASE_7A_TIMESERIES ... PHASE_7D_GRAPH_DESIGN.md, PHASE_7R_REMOTE_GPU_DESIGN.md
 ```
 
 Runs on Windows with no Docker or WSL.
+
+## What's new (Phase 7R)
+
+**Remote GPU (Kaggle)**
+- Users connect their own Kaggle account (token encrypted with DPAPI, redacted in errors)
+- Workspace switch for remote compute; GNN models (GCN/GraphSAGE) can train on a Kaggle GPU
+- Kaggle library runs in an isolated helper process; runs resume after a worker crash
+- Downloaded weights are hash-checked and every score is computed on this server
+- Fixes: Windows 260-char paths, dataset/notebook name clash (409), owner/slug notebook refs
+- Live status in the leaderboard: current step and elapsed time (no invented percent)
+
+**Other changes**
+- AI Insights depend on the kind of data (table, time series, text, network)
+- Notifications moved into the Approvals page
+- Missing labels no longer become a "nan" class
+- The approval panel is hidden once a decision is queued
+- Datasets can be deleted from their tile; refused while a pipeline on it is running
+- Setup script fixes for create_db.ps1
 
 ## First-time setup (PowerShell)
 
@@ -107,6 +125,46 @@ python -m scripts.import_legacy_uploads --email you@example.com
 
 Files are copied into your Default workspace. The originals stay where they are, and running the script again skips files it already imported.
 
+## Production on Windows (services, IIS, backups)
+
+For a server, run the API and the worker as Windows services behind IIS, and back up every night. In an elevated PowerShell:
+
+```powershell
+.\deploy\windows\install.ps1 -HttpPort 8080 -BackupDir D:\MLEngineBackups   # install
+.\deploy\windows\upgrade.ps1 -InstallRequirements                           # after git pull
+.\deploy\windows\restore.ps1 -Dest D:\MLEngineBackups -Verify               # check the newest backup
+.\deploy\windows\uninstall.ps1                                              # remove (data stays)
+```
+
+- The API (uvicorn) listens on 127.0.0.1 only. IIS serves the app and forwards `/api`.
+- Backups (database and files) are kept for 7 days.
+- Stopping the worker lets the running job finish its current step, and the job then continues later.
+
+Details, options and restore steps: [deploy/windows/README.md](deploy/windows/README.md).
+
+## Data formats: what to upload
+
+Upload a **CSV** (up to 500 MB) or a **ZIP of images** (up to 2 GB). Datasets from Kaggle or anywhere else work as long as they fit one of these shapes. The ML Pipeline picks the agent from the data itself; you can always change it with **Data type**.
+
+| Data type | File | What it must contain | Example datasets |
+|---|---|---|---|
+| Table (prediction) | CSV | One row per example and a column to predict (the target) | Titanic, house prices, heart disease |
+| Time series | CSV | A date column with regular steps (daily, weekly, monthly ...) and a number column to forecast; optional extra columns, or a column that splits several series (store, product) | Store sales, daily temperature, energy use |
+| Unusual rows (anomalies) | CSV | Number and category columns; a yes/no label such as `is_fraud` is optional and only used to check the result, never to train | Credit card fraud, sensor readings |
+| Text (NLP) | CSV | One or more free-text columns (reviews, tickets, emails); a label column to predict, or none to find topics | IMDB reviews, SMS spam, support tickets |
+| Graph | CSV of links, plus an optional CSV of nodes | Links: two columns holding the ids at each end (`source` / `target`, `sender_id` / `receiver_id`), optional weight and time. Nodes (a second upload): a unique id column that matches the link ids, plus node columns and an optional label | Social networks, citations, money transfers |
+| Images | ZIP | **One folder per class**: `cats/1.jpg`, `dogs/2.png` ... Also understood: shared top folders (`archive/Data/`), **split folders** `train/`, `val/`, `test/` with the class folders inside them, and a **labels CSV** in the ZIP (a column naming the image by path, file name or file name without extension, plus a label column; optional split and `is_aug` columns). File names with `aug` and an `is_aug` column mark **augmented copies**. All images in one folder and no labels CSV = no labels: you get groups and odd images instead. jpg, png, bmp, webp, gif, tiff; up to 20,000 images, 3 GB unzipped, 25 megapixels each | Cats vs dogs, flowers, plant disease, grocery products |
+
+Things to fix before uploading:
+
+- **A ZIP that holds a CSV** (as many Kaggle downloads do): unzip it and upload the CSV. Any ZIP is read as images.
+- **Images with `train/`, `val/`, `test/` folders, a labels CSV or augmented copies**: upload the ZIP as it is. The **Images: preparation** approval then shows what was found: augmented copies are dropped by default (copies on both sides of the split would inflate the score), images longer than 1,024 px are shrunk in a new version, and you choose the hidden test: the platform's own split (default) or the dataset's own `test/` split.
+- **A ZIP with another ZIP inside**: unzip the inner one first.
+- **A CSV over 500 MB or an image ZIP over 2 GB**: upload a sample.
+- **Several CSV files**: upload each one; only graph data uses two (links and nodes).
+- **A CSV that only lists image file names**: it is refused with advice, because the images themselves are needed (upload the ZIP).
+- **The dataset's licence**: check it on the source page before any commercial use.
+
 ## Tests
 
 The tests need an empty PostgreSQL database. They reset its schema on every run, so never point them at real data.
@@ -124,19 +182,20 @@ LLM agents are replaced by deterministic fakes, so the tests cost nothing and ru
 
 | Section | What it does | Uses LLM |
 |---|---|---|
-| Datasets | Upload, list, delete; a version history per dataset (v1 = original upload, later versions = pipeline outputs); preview, download as CSV or Parquet, compare two versions | No |
+| Datasets | Upload, list, delete (trash icon on each dataset, confirmed in place; refused while a pipeline on it is still running); a version history per dataset (v1 = original upload, later versions = pipeline outputs); preview, download as CSV or Parquet, compare two versions | No |
 | Automatic EDA | Overview, rule-based insights, per-column distributions, missing values, correlation heatmap, target analysis | No |
-| AI Insights | Profile Extractor + Summary Agent explanation | Gemini |
+| AI Insights | First says what kind of data this is (table, time series, text, network) and why, then a Summary Agent explanation written for that kind, with what you can do next. Each dataset and version gets its own insights | Gemini |
 | Data Quality | Rule-based quality report: score, findings by severity, affected rows, fix suggestions, target leakage checks | No |
 | Profile Report | Full YData profiling HTML report | No |
 | ML Pipeline | Orchestrator → Tabular Lead Agent: profiler, quality, column roles, problem identification → **your review (target + columns)** → missing values ∥ outliers → cleaning plan → **your approval** → cleaning → encoding plan → **your approval** → encoding → scaling plan → **your approval** → scaling → feature engineering → model selection (dataset complexity profile + rules shortlist) → **your training approval (models, metric, budget, folds, features)** → training (cross-validation + Optuna, successive halving, within the budget) → holdout evaluation, saved models, feature importance → recommendation → report. Live log and leaderboard while it runs, Stop at any time (finished models are kept), retry from checkpoint | Groq (Gemini as fallback provider) |
 | ML Pipeline: time series | Chosen automatically for data with a regular date column (or pick **Data type: Time series**). Time-Series Lead Agent: timeline and target → **your review (value to forecast, horizon, one series or all combined)** → analysis (frequency, gaps, trend, seasonality, stationarity, unusual values) → cleaning plan → **your approval** → regular gap-free series saved as a new version → model selection → **your training approval (models, metric, budget, backtest windows)** → rolling-origin backtest + Optuna → holdout check on the last `horizon` points → forecast chart with 80% / 95% ranges → recommendation | Groq (Gemini as fallback provider) |
 | Approvals | Every question any run is waiting on (with a count in the sidebar): approve as proposed, edit the plan (validated by the same rules as agents), or reject; full history of who decided what. Open questions expire after 7 days | No |
-| Notifications | Bell in the sidebar: run completed / failed / cancelled, approval needed | No |
+| Notifications | A tab inside **Approvals** (a dot in the sidebar when something is unread): run completed / failed / cancelled, approval needed, with a link to the run | No |
 | ML Pipeline: anomalies | Pick **Data type: Find unusual rows** (never chosen automatically; a rare yes/no column such as `is_fraud` only makes it a suggestion). Anomaly Detection Lead Agent: columns and optional label → **your review (columns, label for checking only, expected share)** → preparation plan (missing values, categories, scaling, log of skewed columns) → **your approval** → detector selection by data size → **your training approval** → training (with a label: PR-AUC on folds + Optuna, 30% holdout; without: stability over subsamples, no tuning) → **your cut-off on the score histogram** → every row scored, new version with `anomaly_score` and `is_anomaly`, the most unusual rows with reasons → recommendation | Groq (Gemini as fallback provider) |
 | ML Pipeline: text (NLP) | Chosen automatically when free text is the main content (or pick **Data type: Text**). NLP Lead Agent: text columns, possible labels and language → **your review (task: predict a label, predict a number, find topics, or label with AI help; text columns; other columns that help; language model)** → cleaning plan (HTML, links, emails, phones, names masked; duplicates removed, always for prediction) → **your approval** → cleaned text as a new version → then one of: model selection → **your training approval** (TF-IDF + Logistic Regression / SVM / Naive Bayes / Ridge, MiniLM embeddings + Logistic Regression / Ridge / LightGBM, fine-tuned MiniLM) → training with cross-validation, 20% holdout, words each model relies on, its most confident mistakes, typical texts per label; or topics (K-Means for 3-15 topics, silhouette) → **your choice of topic count and names**; or AI labelling (needs **AI data sharing** on: 200 masked texts labelled by the LLM) → **you check the labels** → model trained on your labels only → every row labelled (`label_source` human / model) | Groq (Gemini as fallback provider); text rows only when the workspace allows it |
 | ML Pipeline: graph | Chosen automatically when two columns are the ends of links and share their ids (`sender_id` / `receiver_id`, `source` / `target`; suggested for pairs like `member_a` / `member_b`), or pick **Data type: Graph**. Graph Lead Agent: edge columns, weight, time, direction, node tables in the workspace whose ids match → **your review (task: predict node labels, suggest new links, or find communities; node table and its columns; label)** → preparation plan (self-loops, merged duplicates, weights, lonely nodes, largest part only) → **your approval** → cleaned edges as a new version → then one of: model selection → **your training approval** → node prediction (20% of labelled nodes hidden for the test) or link prediction (10% newest links hidden before anything is computed), with a picture of the graph, the most confident mistakes and every node labelled (`label_source` known / model) or the top 10 new links per active node; or communities (Louvain at 6 levels of detail, modularity) → **your choice of split and names**, traits from the node table, important nodes and bridges | Groq (Gemini as fallback provider); never node ids, only column names and aggregates |
-| Free GPU | Connect your own Kaggle account (API token, checked with Kaggle, stored encrypted with Windows DPAPI, never shown again): who is connected, GPU hours left this week, check again, disconnect. An admin turns on **Remote GPU** per workspace; on a graph training approval each neural network can then run on **Kaggle GPU** (with a consent tick). Only the training part is uploaded, node ids become row numbers, the run is deleted from your account afterwards, and the leaderboard shows **Kaggle GPU · re-scored here** | No |
+| ML Pipeline: images | Chosen automatically for a ZIP of images. Vision Lead Agent: images, classes, broken files, exact and near copies → **your review (task: classify by folder, or find groups; classes to keep; pretrained models DINOv2-small / ResNet-18)** → **your preparation plan (augmented copies, shrink large images, the platform's or the dataset's test split)** → broken images, copies and augmented copies removed, large images shrunk, a new version → pretrained features computed once (copies of one picture always stay on one side of every split) → **your training approval** (Logistic Regression or LightGBM on each model's features on CPU, or a fine-tuned model on your Kaggle GPU) → cross-validation, 20% hidden test, per-class scores, thumbnails of the mistakes; or groups (K-Means, silhouette) and odd images → **your choice of group count and names** | No (images never go to an LLM) |
+| Free GPU | Connect your own Kaggle account (API token, checked with Kaggle, stored encrypted with Windows DPAPI, never shown again): who is connected, GPU hours left this week, check again, disconnect. An admin turns on **Remote GPU** per workspace; on a graph training approval each neural network can then run on **Kaggle GPU** (with a consent tick). Only the training part is uploaded, node ids become row numbers, the run is deleted from your account afterwards, and the leaderboard shows **Kaggle GPU · re-scored here**. While it runs, the model's row shows **Training on Kaggle GPU** with the current step (uploading, waiting for a free GPU, training, downloading) and the time spent; no percent is shown because Kaggle does not report one | No |
 | Models | Registry of trained models: versions, stages (staging, production, archived), model card (input columns, metrics, libraries), download; **Try it** form, batch CSV predictions, code snippet (forecasting models: **Forecast** N steps ahead with a chart; anomaly models: score 0-1, flag and reasons per row; text models: a text box, the label and the words that pushed it, or the topic name; graph models: a node id and its label, or a node's top new links and a pair score); API keys for your own systems (admins) | No |
 
 ## API (`/api/v1`)

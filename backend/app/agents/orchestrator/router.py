@@ -12,8 +12,8 @@ same whether the user wants predictions or unusual rows, so it is only a suggest
 yes/no column such as is_fraud) and the user picks the goal. An edge list (two columns that
 name the ends of a relationship, e.g. sender_id / receiver_id, whose values mostly come from one
 set of ids) goes to the Graph agent (Phase 7d); similar names with unrelated values (cities in
-from / to) are only a suggestion. Image datasets stop with status "unsupported" until the
-Computer Vision agent exists.
+from / to) are only a suggestion. Image datasets (a ZIP upload: a manifest with
+an image column) go to the Vision agent.
 """
 
 import re

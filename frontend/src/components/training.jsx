@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { HyperparamPanel, SourceBadge, useHyperparams, withHyperparams } from "./hyperparams";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useCan } from "../hooks";
@@ -7,6 +8,7 @@ import { Badge, BulletList, Card, DataTable, Empty, Stat, fmt } from "./ui";
 import { ForecastChart, HBars, ScoreHistogram } from "./charts";
 import { TextFindings } from "./textFindings";
 import { GraphFindings } from "./graphFindings";
+import { VisionFindings } from "./visionFindings";
 
 // Phase 5: the training approval (the user picks the models), the live training panel and the results.
 // Every number shown here comes from the server (model_candidates / workflow events); nothing is estimated in the UI.
@@ -77,6 +79,7 @@ const score = (v) => (v == null ? "-" : Number(v).toFixed(4));
 
 export function TrainingEditor({ payload, decide, footer }) {
   const options = payload.model_options || [];
+  const [hp, setHp] = useHyperparams(payload);
   const [models, setModels] = useState(() => new Set(payload.models || []));
   const [metric, setMetric] = useState(payload.metric);
   const [budget, setBudget] = useState(payload.budget_minutes);
@@ -107,6 +110,7 @@ export function TrainingEditor({ payload, decide, footer }) {
   if (Number(folds) !== payload.cv_folds) edits.cv_folds = Number(folds);
   if (!sameSet(features, payload.features || [])) edits.features = [...features];
   if (!sameSet(exclude, payload.exclude_columns || [])) edits.exclude_columns = [...exclude];
+  Object.assign(edits, withHyperparams({}, hp, models));
   const changed = Object.keys(edits);
 
   const chosen = options.filter((o) => models.has(o.algorithm));
@@ -188,6 +192,7 @@ export function TrainingEditor({ payload, decide, footer }) {
           </tbody>
         </table>
       </div>
+      <HyperparamPanel options={options} models={models} value={hp} onChange={setHp} />
       {risky.length > 0 && (
         <div className="info-box">
           ▲ You picked {risky.map((o) => o.label).join(", ")} although the rules left {risky.length > 1 ? "them" : "it"} out.
@@ -487,6 +492,7 @@ export function TrainingResults({ run }) {
 
   if (report.training?.skipped) return <div className="info-box">ℹ Training skipped: {report.training.skipped}</div>;
   if (evaluation.graph?.task === "insights") return <GraphFindings graph={evaluation.graph} />;
+  if (evaluation.vision?.task === "explore") return <VisionFindings vision={evaluation.vision} />;
   if (!rows.length) return <Empty>No model has been trained in this run yet.</Empty>;
 
   return (
@@ -552,6 +558,7 @@ export function TrainingResults({ run }) {
       {anomaly && evaluation.anomaly && <AnomalyFindings result={evaluation.anomaly} labelled={evaluation.labelled} />}
       {evaluation.text && <TextFindings text={evaluation.text} />}
       {evaluation.graph && <GraphFindings graph={evaluation.graph} />}
+      {evaluation.vision && <VisionFindings vision={evaluation.vision} />}
 
       <Card
         title="Models"
@@ -593,7 +600,28 @@ export function TrainingResults({ run }) {
           {Object.keys(shown.params || {}).length > 0 && (
             <>
               <h3>Best hyperparameters</h3>
-              <DataTable columns={["Parameter", "Value"]} rows={Object.entries(shown.params).map(([k, v]) => [k, v === null ? "default" : v])} maxHeight={240} />
+              <div className="table-wrap max-h-60 overflow-auto">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Parameter</th>
+                      <th>Value</th>
+                      <th>Set by</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(shown.params).map(([k, v]) => (
+                      <tr key={k}>
+                        <td>{k.replace(/^m_/, "")}</td>
+                        <td>{v === null ? "default" : String(v)}</td>
+                        <td>
+                          <SourceBadge source={shown.params_source?.[k]} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </>
           )}
         </Card>
@@ -617,6 +645,7 @@ export function TrainingResults({ run }) {
               </p>
             ) : null;
           })()}
+          {evaluation.importance.some((d) => d.importance > 0) && (
           <HBars
             data={evaluation.importance.filter((d) => d.importance > 0)}
             labelKey="feature"
@@ -630,6 +659,7 @@ export function TrainingResults({ run }) {
               </>
             )}
           />
+          )}
         </Card>
       )}
 

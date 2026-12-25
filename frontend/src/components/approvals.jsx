@@ -5,6 +5,7 @@ import { TsCleaningEditor, TsReviewEditor, TsTrainingEditor } from "./tsApproval
 import { AnomalyPrepEditor, AnomalyReviewEditor, AnomalyThresholdEditor, AnomalyTrainingEditor } from "./adApprovals";
 import { NlpLabelingEditor, NlpPrepEditor, NlpReviewEditor, NlpTopicsEditor, NlpTrainingEditor } from "./nlpApprovals";
 import { GraphCommunitiesEditor, GraphPrepEditor, GraphReviewEditor, GraphTrainingEditor } from "./graphApprovals";
+import { VisionClustersEditor, VisionPrepareEditor, VisionReviewEditor, VisionTrainingEditor } from "./visionApprovals";
 
 // Phase 4: one editor per approval kind, shared by the Pipeline page and the Approval Center.
 // The server validates every edit with the same rules as an agent's plan; its reasons are shown here.
@@ -31,6 +32,10 @@ export const KIND_LABEL = {
   graph_prep_plan: "Graph: cleaning",
   graph_training_plan: "Graph models & budget",
   graph_communities: "Graph: communities",
+  vision_review: "Images: task & classes",
+  vision_prepare_plan: "Images: preparation",
+  vision_training_plan: "Image models & budget",
+  vision_clusters: "Images: groups",
 };
 
 export const STATUS_TONE = {
@@ -111,6 +116,10 @@ export function ApprovalPanel({ payload, onDecide, busy, error }) {
   if (kind === "anomaly_prep_plan") return <AnomalyPrepEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "anomaly_training_plan") return <AnomalyTrainingEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "anomaly_threshold") return <AnomalyThresholdEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "vision_review") return <VisionReviewEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "vision_prepare_plan") return <VisionPrepareEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "vision_training_plan") return <VisionTrainingEditor payload={payload} decide={decide} footer={footer} />;
+  if (kind === "vision_clusters") return <VisionClustersEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "graph_review") return <GraphReviewEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "graph_prep_plan") return <GraphPrepEditor payload={payload} decide={decide} footer={footer} />;
   if (kind === "graph_training_plan") return <GraphTrainingEditor payload={payload} decide={decide} footer={footer} />;

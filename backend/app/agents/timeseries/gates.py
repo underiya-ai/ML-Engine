@@ -9,6 +9,7 @@ edits, or reject; an edit passes the same rules as an agent's plan.
 
 import pandas as pd
 
+from app.ml import hyperparams as HP
 from app.agents.tabular import training_support as support
 from app.agents.tabular.context import output
 from app.agents.timeseries import context, model_selection, problem
@@ -146,7 +147,7 @@ def proposed_training(state) -> dict:
     return {"models": [m["algorithm"] for m in out.get("models", [])],
             "metric": out.get("metric") or evidence.get("default_metric"),
             "budget_minutes": support.DEFAULT_BUDGET_MINUTES,
-            "backtest_windows": evidence.get("windows", model_selection.DEFAULT_WINDOWS)}
+            "backtest_windows": evidence.get("windows", model_selection.DEFAULT_WINDOWS), "hyperparams": {}}
 
 
 def training_payload(state) -> dict:
@@ -159,14 +160,15 @@ def training_payload(state) -> dict:
         options.append({**item, "selected": item["algorithm"] in chosen, "agent_reason": chosen.get(item["algorithm"]),
                         "warning": warning, "disabled": bool(item["unavailable"])})
     return {**proposed_training(state), "problem_type": "forecasting", "profile": evidence.get("profile"),
-            "selection_reason": out.get("reason"), "model_options": options, "metrics": evidence.get("metrics", []),
+            "selection_reason": out.get("reason"),
+            "model_options": HP.with_specs(options, "timeseries", "forecasting"), "metrics": evidence.get("metrics", []),
             "window_options": list(model_selection.WINDOW_OPTIONS),
             "budget_range": [support.MIN_BUDGET_MINUTES, support.MAX_BUDGET_MINUTES],
             "horizon": evidence.get("horizon"), "points": evidence.get("points"), "notes": evidence.get("notes", [])}
 
 
 def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
-    keys = ("models", "metric", "budget_minutes", "backtest_windows")
+    keys = ("models", "metric", "budget_minutes", "backtest_windows", "hyperparams")
     plan = {**proposed_training(state), **{k: v for k, v in (edits or {}).items() if k in keys and v is not None}}
     _, evidence = _selection(state)
     shortlist = {s["algorithm"]: s for s in evidence.get("shortlist", [])}
@@ -191,6 +193,7 @@ def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
     if plan["backtest_windows"] not in model_selection.WINDOW_OPTIONS:
         errors.append({"column": "backtest_windows",
                        "reason": f"backtest windows must be one of {list(model_selection.WINDOW_OPTIONS)}"})
+    HP.check_plan(plan, "timeseries", "forecasting", {k: s["label"] for k, s in shortlist.items()}, errors)
     return plan, errors
 
 

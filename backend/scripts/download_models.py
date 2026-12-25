@@ -5,7 +5,7 @@ Each model goes into its own plain folder under NLP_MODEL_DIR (default storage/m
 Hugging Face models at a pinned commit (real files, no symlinks), spaCy models from a pinned
 wheel whose sha256 is checked. A manifest.json records repo, version, license and file hashes.
 
-    python -m scripts.download_models                 # English models (~105 MB)
+    python -m scripts.download_models                 # English text + image models (~240 MB)
     python -m scripts.download_models --multilingual  # also the multilingual ones (~480 MB more)
     python -m scripts.download_models --verify        # check the files on disk, download nothing
     python -m scripts.download_models --wheels D:\\pkgs  # spaCy wheels from a folder (offline servers)
@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.ml.nlp import pretrained as P
+from app.ml.vision import pretrained as V
 
 
 MAX_PATH = 240  # stay under the classic Windows 260-character limit
@@ -49,7 +50,8 @@ def _check_paths(root: Path) -> None:
         raise SystemExit(f"Model paths under {root} reach {longest} characters; choose a shorter NLP_MODEL_DIR")
 
 
-def _embedder(model: P.Embedder, target: Path) -> dict:
+def _embedder(model, target: Path) -> dict:
+    """A Hugging Face model (text embedder or image backbone) at its pinned commit."""
     from huggingface_hub import snapshot_download
 
     snapshot_download(model.repo, revision=model.revision, local_dir=target, allow_patterns=list(model.files))
@@ -84,13 +86,14 @@ def _spacy(model: P.SpacyModel, target: Path, wheels: Path | None) -> dict:
 
 def _install(key: str, root: Path, manifest: dict, wheels: Path | None) -> None:
     target = root / key
-    if P.available(key) and target.is_dir():
+    installed = V.available(key) if key in V.BACKBONES else P.available(key)
+    if installed and target.is_dir():
         print(f"  {key}: already installed")
         return
     staging = Path(tempfile.mkdtemp(prefix=f"{key}-", dir=root))
     try:
-        if key in P.EMBEDDERS:
-            model = P.EMBEDDERS[key]
+        if key in P.EMBEDDERS or key in V.BACKBONES:
+            model = P.EMBEDDERS.get(key) or V.BACKBONES[key]
             entry = _embedder(model, staging)
         else:
             model = P.SPACY_MODELS[key]
@@ -131,7 +134,7 @@ def main() -> int:
     if args.verify:
         return _verify(root, manifest)
 
-    keys = ["minilm_en", "spacy_en"] + (["minilm_multi", "spacy_multi"] if args.multilingual else [])
+    keys = ["minilm_en", "spacy_en", *V.BACKBONES] + (["minilm_multi", "spacy_multi"] if args.multilingual else [])
     for key in keys:
         _install(key, root, manifest, args.wheels)
         (root / P.MANIFEST).write_text(json.dumps(manifest, indent=2), encoding="utf-8")

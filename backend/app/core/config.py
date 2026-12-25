@@ -1,5 +1,6 @@
 """App settings: read from .env and validated at startup."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -12,11 +13,20 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 PROJECT_DIR = BACKEND_DIR.parent
 
 
+def _env_files() -> tuple[Path, ...]:
+    """The repo .env files, then MLENGINE_ENV_FILE (production: a file outside the repo, ACL-locked)."""
+    files = [PROJECT_DIR / ".env", BACKEND_DIR / ".env"]
+    extra = os.environ.get("MLENGINE_ENV_FILE")
+    if extra:
+        files.append(Path(extra))
+    return tuple(files)
+
+
 class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         # Later files override earlier ones
-        env_file=(PROJECT_DIR / ".env", BACKEND_DIR / ".env"),
+        env_file=_env_files(),
         # utf-8-sig: a .env written by PowerShell with a BOM is still read correctly
         env_file_encoding="utf-8-sig",
         extra="ignore",
@@ -73,6 +83,15 @@ class Settings(BaseSettings):
     nlp_model_dir: Path | None = None
     nlp_embed_max_rows: int = 50_000    # above this, embedding models are left out by the rules
     nlp_setfit_max_rows: int = 20_000   # above this, the fine-tuned model is left out by the rules
+    nlp_setfit_remote_max_rows: int = 100_000  # the same on a remote GPU (Phase 7R2)
+    # Phase 7e: image datasets (a ZIP with one folder per class)
+    image_zip_max_images: int = 20_000
+    image_zip_max_upload_mb: int = 2_048      # an image ZIP may be bigger than a CSV (Phase 7e3)
+    image_zip_max_unzipped_mb: int = 3_072
+    image_zip_max_ratio: int = 100          # compressed -> unzipped, per file (zip bomb guard)
+    image_max_pixels: int = 25_000_000      # Pillow decompression bomb guard
+    image_predict_max_files: int = 10
+    image_predict_max_mb: int = 10
     graph_max_edges: int = 2_000_000     # a larger edge list stops at the graph review with a clear message
     graph_gnn_max_edges: int = 500_000   # above this, GNNs are left out by the rules (user may still pick them)
     graph_link_top_nodes: int = 1_000    # new-link suggestions are written for this many most active nodes
@@ -83,7 +102,7 @@ class Settings(BaseSettings):
     remote_poll_seconds: float = 15.0
     remote_queue_minutes: int = 20        # extra wait on top of the training budget (Kaggle queue + start)
     remote_call_timeout_seconds: int = 300  # one Kaggle API call (upload / download may be slow)
-    remote_max_output_mb: int = 200       # larger result files are refused
+    remote_max_output_mb: int = 512       # larger result files are refused
     kaggle_accelerator: str = "NvidiaTeslaT4"
 
     # HTTP

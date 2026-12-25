@@ -9,6 +9,10 @@ an edit passes the same rules as an agent's plan.
     nlp_topics         number of topics and their names (topics only)
 """
 
+from app.ml import hyperparams as HP
+from app.agents import remote_plan
+from app.core.config import get_settings
+from app.services.remote_gpu import access as remote_access
 from app.agents.nlp import context, problem as nlp_problem
 from app.agents.tabular import training_support as support
 from app.agents.tabular.context import output
@@ -211,7 +215,21 @@ def proposed_training(state) -> dict:
     out, evidence = _selection(state)
     return {"models": [m["algorithm"] for m in out.get("models", [])],
             "metric": out.get("metric") or evidence.get("default_metric"),
-            "budget_minutes": support.DEFAULT_BUDGET_MINUTES}
+            "budget_minutes": support.DEFAULT_BUDGET_MINUTES, "hyperparams": {}, "where": {}, "remote_consent": False}
+
+
+REMOTE_SUGGEST_SECONDS = 180     # suggest the remote GPU when fine-tuning on CPU is estimated longer than this
+REMOTE_NOTE = ("Runs on your own Kaggle account (free GPU quota, about 30 hours a week). Only the training texts are "
+               "uploaded, already masked (links, emails, phone numbers, names), with labels as numbers, to a private "
+               "dataset that is deleted after the run. The notebook downloads the pinned MiniLM from Hugging Face. "
+               "Every score is computed here; the test texts never leave this server.")
+
+
+def _remote_payload(state, evidence: dict) -> dict:
+    setfit = [s for s in evidence.get("shortlist", []) if s["algorithm"] == "nlp_setfit" and not s["unavailable"]]
+    return remote_plan.payload([s["algorithm"] for s in setfit],
+                               [s["algorithm"] for s in setfit if (s.get("estimate_seconds") or 0) > REMOTE_SUGGEST_SECONDS],
+                               REMOTE_NOTE, remote_access.workspace_allows(state))
 
 
 def training_payload(state) -> dict:
@@ -224,14 +242,15 @@ def training_payload(state) -> dict:
         options.append({**item, "selected": item["algorithm"] in chosen, "agent_reason": chosen.get(item["algorithm"]),
                         "warning": warning, "disabled": bool(item["unavailable"])})
     return {**proposed_training(state), "problem_type": evidence.get("problem_type"), "modality": "text",
-            "profile": evidence.get("profile"), "selection_reason": out.get("reason"), "model_options": options,
+            "profile": evidence.get("profile"), "selection_reason": out.get("reason"),
+            "model_options": HP.with_specs(options, "nlp", evidence.get("problem_type")),
             "metrics": evidence.get("metrics", []), "rows": evidence.get("rows"),
             "budget_range": [support.MIN_BUDGET_MINUTES, support.MAX_BUDGET_MINUTES],
-            "notes": evidence.get("notes", [])}
+            "notes": evidence.get("notes", []), "remote": _remote_payload(state, evidence)}
 
 
 def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
-    keys = ("models", "metric", "budget_minutes")
+    keys = ("models", "metric", "budget_minutes", "hyperparams", "where", "remote_consent")
     plan = {**proposed_training(state), **{k: v for k, v in (edits or {}).items() if k in keys and v is not None}}
     _, evidence = _selection(state)
     shortlist = {s["algorithm"]: s for s in evidence.get("shortlist", [])}
@@ -251,6 +270,14 @@ def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
     if not _number(plan["budget_minutes"], support.MIN_BUDGET_MINUTES, support.MAX_BUDGET_MINUTES):
         errors.append({"column": "budget_minutes",
                        "reason": f"budget must be {support.MIN_BUDGET_MINUTES}-{support.MAX_BUDGET_MINUTES} minutes"})
+    HP.check_plan(plan, "nlp", evidence.get("problem_type"), {k: s["label"] for k, s in shortlist.items()}, errors)
+    remote_plan.validate_where(state, plan, lambda k: k == "nlp_setfit" and not (shortlist.get(k) or {}).get("unavailable"),
+                               "the fine-tuned MiniLM", errors)
+    rows = evidence.get("rows") or 0
+    limit = get_settings().nlp_setfit_remote_max_rows
+    if plan["where"].get("nlp_setfit") == "kaggle" and rows > limit:
+        errors.append({"column": "where.nlp_setfit",
+                       "reason": f"{rows:,} rows is more than the {limit:,} a Kaggle run can fine-tune on"})
     return plan, errors
 
 

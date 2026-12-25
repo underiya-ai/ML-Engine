@@ -15,6 +15,11 @@ from pathlib import Path
 
 from app.core.config import get_settings
 
+# The Hugging Face tokenizer (Rust) keeps its own thread pool. On Windows that pool, once used inside a
+# job thread, later crashes native code in the same process (seen in Prophet/polars: access violation).
+# Tokenizing is a small part of encoding, so it runs single-threaded. Set before tokenizers is imported.
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+
 
 MANIFEST = "manifest.json"
 

@@ -112,6 +112,7 @@ class TextTrainer(Trainer):
                  cache_file: str | None = None):
         super().__init__(data, None, plan, n_jobs, on_event, on_result, should_stop)
         self.cache_file = cache_file
+        self.remote: dict[str, dict] = {}   # algorithm -> fine-tuned weights from a remote GPU (Phase 7R2)
         # one fine-tuning fit may use a fair share of the budget: folds + final fit + evaluation
         self.setfit_seconds = max(30.0, min(featurize.SETFIT_MAX_SECONDS, plan.budget_seconds / (plan.folds + 2)))
 
@@ -123,6 +124,11 @@ class TextTrainer(Trainer):
                                  n_classes=self.n_classes or 0, cache_file=self.cache_file, with_cleaner=False)
         if self.registry[algorithm].representation == "setfit":
             pipe.set_params(features__text__max_seconds=self.setfit_seconds)
+        if algorithm in self.remote:
+            r = self.remote[algorithm]
+            pipe.set_params(features__text=featurize.RemoteSetFitText(
+                d.text_columns, model_key=d.embed_key, weights=r["path"], sha256=r["sha256"], steps=r.get("steps"),
+                pairs=r.get("pairs"), epochs=r.get("epochs")))
         return pipe
 
 

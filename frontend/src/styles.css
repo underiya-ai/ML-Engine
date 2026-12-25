@@ -93,6 +93,23 @@
   .tile-delete { @apply absolute right-2.5 top-2.5 grid size-8 place-items-center rounded-lg text-slate-400 transition hover:bg-berry/10 hover:text-berry focus-visible:bg-berry/10 focus-visible:text-berry; }
   .live-dot { @apply relative inline-flex size-2 flex-none rounded-full bg-current; }
   .live-dot::after { content: ""; @apply absolute inset-0 animate-ping rounded-full bg-current opacity-60; }
+  .hp-panel { @apply mt-3 rounded-xl border border-line bg-slate-50/60 px-4 py-3; }
+  .hp-panel > summary { @apply cursor-pointer select-none; }
+  .hp-model { @apply rounded-lg border border-line bg-white px-3 py-2.5; }
+  .segmented { @apply inline-flex overflow-hidden rounded-lg border border-line; }
+  .segmented button { @apply border-0 bg-white px-3 py-1 text-sm text-ink-2 hover:bg-slate-50; }
+  .segmented button.on { @apply bg-brand-500 font-medium text-white hover:bg-brand-600; }
+  .segmented button.on .muted { @apply text-white/80; }
+
+  /* Phase 7e: image thumbnails (server-made JPEGs) */
+  .thumb { @apply m-0 flex flex-col items-center gap-1; }
+  .thumb-box { @apply flex items-center justify-center overflow-hidden rounded-lg border border-line bg-slate-50; }
+  .thumb-box img { @apply h-full w-full object-cover; }
+  .thumb figcaption { @apply max-w-full truncate text-center text-ink-2; }
+  .thumb-row { @apply mt-2 flex flex-wrap gap-2; }
+  .group-card { @apply rounded-xl border border-line bg-white p-3; }
+  .stat-strip { @apply flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-sm text-ink-2; }
+  .stat-strip strong { @apply text-ink; }
   .gpu-live { @apply inline-flex items-center gap-1.5 rounded-full bg-grape/10 px-2.5 py-0.5 text-xs font-semibold text-grape; }
 
   .badge { @apply inline-flex items-center whitespace-nowrap rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 ring-1 ring-slate-200 ring-inset; }

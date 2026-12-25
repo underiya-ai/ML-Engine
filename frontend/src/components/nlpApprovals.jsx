@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { HyperparamPanel, useHyperparams, withHyperparams } from "./hyperparams";
+import { RemoteCell, RemoteHeader, RemoteNotes, useRemoteChoice } from "./remoteChoice";
 import { Badge, Card } from "./ui";
 import { changes, Source } from "./tsApprovals";
 
@@ -328,9 +330,11 @@ const METRIC_LABEL = { f1_macro: "F1 (macro): fair to every class", accuracy: "A
 
 export function NlpTrainingEditor({ payload, decide, footer }) {
   const options = payload.model_options || [];
+  const [hp, setHp] = useHyperparams(payload);
   const [models, setModels] = useState(() => new Set(payload.models || []));
   const [metric, setMetric] = useState(payload.metric);
   const [budget, setBudget] = useState(payload.budget_minutes);
+  const choice = useRemoteChoice(payload, models);
   useEffect(() => {
     setModels(new Set(payload.models || []));
     setMetric(payload.metric);
@@ -359,6 +363,7 @@ export function NlpTrainingEditor({ payload, decide, footer }) {
               <th>Reads text by</th>
               <th>Why</th>
               <th>Est. time</th>
+              <RemoteHeader choice={choice} />
             </tr>
           </thead>
           <tbody>
@@ -376,11 +381,13 @@ export function NlpTrainingEditor({ payload, decide, footer }) {
                 </td>
                 <td className="text-ink-2 text-sm">{m.agent_reason || m.reasons?.join("; ") || "-"}</td>
                 <td className="text-ink-2">{m.estimate_seconds < 1 ? "< 1 s" : `~${Math.round(m.estimate_seconds)} s`}</td>
+                <RemoteCell choice={choice} model={m} models={models} />
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      <HyperparamPanel options={options} models={models} value={hp} onChange={setHp} />
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <label className="field">
           <span>Metric</span>
@@ -399,11 +406,12 @@ export function NlpTrainingEditor({ payload, decide, footer }) {
           <input type="number" min={low} max={high} value={budget ?? ""} onChange={(e) => setBudget(Number(e.target.value))} />
         </label>
       </div>
+      <RemoteNotes choice={choice} what="these texts" />
       {payload.notes?.length > 0 && <p className="muted text-sm">{payload.notes.join(" · ")}</p>}
       {footer(
         "Start training",
-        () => decide({ action: "approve", plan: { models: [...models], metric, budget_minutes: budget } }),
-        `${models.size} model(s) · ${budget} min`
+        () => decide({ action: "approve", plan: withHyperparams({ models: [...models], metric, budget_minutes: budget, ...choice.plan }, hp, models) }),
+        `${models.size} model(s) · ${budget} min${choice.summary}`
       )}
     </Card>
   );

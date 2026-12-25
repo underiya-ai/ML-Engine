@@ -40,8 +40,10 @@ def create_original(
     *,
     key: str,
     stats: StreamStats,
-    encoding: str,
+    encoding: str | None,
     sample: pd.DataFrame,
+    fmt: str = "csv",
+    rows: int | None = None,
 ) -> DatasetVersion:
     """Upload -> v1. The exact row count is filled in by EDA (a 500 MB CSV is not counted during upload)."""
     version = DatasetVersion(
@@ -50,11 +52,11 @@ def create_original(
         source="upload",
         label="original",
         storage_key=key,
-        format="csv",
+        format=fmt,
         encoding=encoding,
         size_bytes=stats.size,
         sha256=stats.sha256,
-        rows=None,
+        rows=rows,
         columns=int(sample.shape[1]),
         schema=schema_of(sample),
         created_by=ctx.user.id,

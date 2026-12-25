@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { HyperparamPanel, useHyperparams, withHyperparams } from "./hyperparams";
 import { Badge, Card } from "./ui";
 
 // Phase 7a: the three Time-Series approvals. Same rules as every gate: the server validates the
@@ -194,6 +195,7 @@ const FAMILY_TONE = { baseline: "neutral", statistical: "aqua", linear: "blue", 
 
 export function TsTrainingEditor({ payload, decide, footer }) {
   const options = payload.model_options || [];
+  const [hp, setHp] = useHyperparams(payload);
   const [models, setModels] = useState(() => new Set(payload.models || []));
   const [metric, setMetric] = useState(payload.metric);
   const [budget, setBudget] = useState(payload.budget_minutes);
@@ -257,6 +259,7 @@ export function TsTrainingEditor({ payload, decide, footer }) {
           </tbody>
         </table>
       </div>
+      <HyperparamPanel options={options} models={models} value={hp} onChange={setHp} />
       <div className="mt-3 grid gap-3 md:grid-cols-3">
         <label className="field">
           <span>Metric (lower is better)</span>
@@ -286,7 +289,7 @@ export function TsTrainingEditor({ payload, decide, footer }) {
         </label>
       </div>
       {payload.notes?.length > 0 && <p className="muted text-sm">{payload.notes.join(" · ")}</p>}
-      {footer("Start training", () => decide({ action: "approve", plan }), `${models.size} model(s) · ${budget} min`)}
+      {footer("Start training", () => decide({ action: "approve", plan: withHyperparams(plan, hp, models) }), `${models.size} model(s) · ${budget} min`)}
     </Card>
   );
 }

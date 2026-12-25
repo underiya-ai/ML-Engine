@@ -6,6 +6,7 @@ START → modality_router ─┬─ tabular      → tabular_lead (subgraph)    
                          ├─ anomaly      → anomaly_lead (subgraph)      → final_report → END
                          ├─ text         → nlp_lead (subgraph)          → final_report → END
                          ├─ graph        → graph_lead (subgraph)        → final_report → END
+                         ├─ image        → vision_lead (subgraph)       → final_report → END
                          └─ other / none → unsupported                  → final_report → END
 
 Phase 7 adds the other specialists as more subgraphs and more router branches.
@@ -20,11 +21,12 @@ from app.agents.nlp.graph import build_nlp_graph
 from app.agents.orchestrator import router
 from app.agents.tabular.graph import build_tabular_graph
 from app.agents.timeseries.graph import build_time_series_graph
+from app.agents.vision.graph import build_vision_graph
 from app.workflows.ml_state import WorkflowState
 
 
 SPECIALISTS = {"tabular": "tabular_lead", "time_series": "time_series_lead", "anomaly": "anomaly_lead",
-               "text": "nlp_lead", "graph": "graph_lead"}
+               "text": "nlp_lead", "graph": "graph_lead", "image": "vision_lead"}
 
 
 def modality_router(state: WorkflowState) -> dict:
@@ -34,18 +36,33 @@ def modality_router(state: WorkflowState) -> dict:
     return {"routing": routing}
 
 
+def _has_images(state: WorkflowState) -> bool:
+    """True only for an uploaded image ZIP (its manifest), not a CSV that lists file names."""
+    try:
+        import pyarrow.parquet as pq
+        return str(state.file_path).lower().endswith(".parquet") and {"image", "sha256"} <= set(
+            pq.read_schema(state.file_path).names)
+    except Exception:  # noqa: BLE001 - unreadable means not an image upload
+        return False
+
+
 def choose_specialist(state: WorkflowState) -> str:
-    return SPECIALISTS.get(state.routing["modality"], "unsupported")
+    modality = state.routing["modality"]
+    if modality == "image" and not _has_images(state):
+        return "unsupported"
+    return SPECIALISTS.get(modality, "unsupported")
 
 
 def unsupported(state: WorkflowState) -> dict:
     modality = state.routing["modality"]
-    return {"report": {
-        "status": "unsupported",
-        "modality": modality,
-        "message": (f"This dataset looks like '{modality}' data. The {modality} specialist agent is not "
-                    f"available yet, so nothing was changed."),
-    }}
+    if modality == "image":
+        message = ("This table lists image file names, but the images themselves were not uploaded. "
+                   "Upload a ZIP of the images (one folder per class) to use the image agent. "
+                   "Nothing was changed.")
+    else:
+        message = (f"This dataset looks like '{modality}' data. The {modality} specialist agent is not "
+                   f"available yet, so nothing was changed.")
+    return {"report": {"status": "unsupported", "modality": modality, "message": message}}
 
 
 def final_report(state: WorkflowState) -> dict:
@@ -95,6 +112,7 @@ def build_ml_graph(checkpointer):
     graph.add_node("anomaly_lead", build_anomaly_graph())
     graph.add_node("nlp_lead", build_nlp_graph())
     graph.add_node("graph_lead", build_graph_graph())
+    graph.add_node("vision_lead", build_vision_graph())
     graph.add_node("unsupported", unsupported)
     graph.add_node("final_report", final_report)
 

@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
+from app.agents import remote_plan
 from app.agents.base import step_run
 from app.agents.graph import context
 from app.agents.tabular import training as shared
@@ -87,21 +88,7 @@ def _remote_root(state) -> Path:
     return context.output_dir(state) / "gpu"
 
 
-class _Details:
-    """model_candidates.details per model, merged on write (the remote state lives in details.remote)."""
-
-    def __init__(self, state):
-        self.state = state
-        self.values = {c.algorithm: dict(c.details or {}) for c in shared.candidates(state)}
-
-    def remote(self, key: str) -> dict:
-        return dict(self.values.get(key, {}).get("remote") or {})
-
-    def save_remote(self, key: str, value: dict) -> None:
-        merged = {**self.values.get(key, {}), "remote": to_jsonable(value)}
-        self.values[key] = merged
-        live = (value.get("job") or {}).get("phase") and not value.get("result")
-        shared._upsert(self.state, key, details=merged, **({"status": "training"} if live else {}))
+_Details = remote_plan.Details
 
 
 def _remote_fits(state, task, link: bool, keys: list[str], metric: str) -> dict:
@@ -117,7 +104,8 @@ def _remote_fits(state, task, link: bool, keys: list[str], metric: str) -> dict:
                            save_state=details.save_remote, on_event=_events(state, "graph_training"),
                            should_stop=_stop(state))
     kind = "link" if link else "node"
-    return {key: (lambda seconds, key=key: GR.train(ctx, task, kind, key, metric, seconds)) for key in keys}
+    return {key: (lambda seconds, params=None, key=key: GR.train(ctx, task, kind, key, metric, seconds, params))
+            for key in keys}
 
 
 def graph_training(state) -> dict:
@@ -145,7 +133,7 @@ def graph_training(state) -> dict:
                            params=result.params, trials=result.trials, fit_seconds=round(result.seconds, 2))
 
         remote = _remote_fits(state, task, link, remote_keys(plan, todo), metric)
-        runner = GT.GraphRunner(task, "link" if link else "node", TrainingPlan(todo, metric, GT.FOLDS, budget),
+        runner = GT.GraphRunner(task, "link" if link else "node", TrainingPlan(todo, metric, GT.FOLDS, budget, plan.get("hyperparams") or {}),
                                 context.n_jobs(), _events(state, "graph_training"), on_result, _stop(state),
                                 remote=remote)
         results = runner.run() if todo else {}

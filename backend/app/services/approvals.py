@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.agents import approval_gates as gates
-from app.agents.graph import gates as graph_gates
+from app.agents import remote_plan
 from app.core.errors import BadRequest, Conflict, NotFound
 from app.models import ApprovalRequest, Dataset, Workflow
 from app.repositories.tenant import TenantContext
@@ -157,7 +157,7 @@ def decide(db: Session, ctx: TenantContext, approval: ApprovalRequest, decision:
                       or resume_value["target_column"] != proposed_target)
     else:
         resume_value, recorded, edited = _gate_resume(approval.kind, workflow, decision)
-        if approval.kind == "graph_training_plan" and graph_gates.uses_remote(recorded["actions"]):
+        if approval.kind in remote_plan.REMOTE_GATES and remote_plan.uses_remote(recorded["actions"]):
             # Phase 7R: the run uses the approver's own account, so the approver must have one
             remote_access.require_connection(db, ctx.organization_id, ctx.user.id)
 
@@ -174,7 +174,7 @@ def decide(db: Session, ctx: TenantContext, approval: ApprovalRequest, decision:
                              if "columns_to_remove" in recorded else {}),
                           **({"target_column": recorded.get("target_column")} if "target_column" in recorded else {}),
                           **({"remote_gpu": recorded["actions"]["where"], "remote_consent": True}
-                             if isinstance(recorded.get("actions"), dict) and graph_gates.uses_remote(recorded["actions"])
+                             if approval.kind in remote_plan.REMOTE_GATES and remote_plan.uses_remote(recorded.get("actions"))
                              else {})},
                  ip=ip)
 

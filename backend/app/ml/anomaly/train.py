@@ -21,6 +21,7 @@ import pandas as pd
 from sklearn.model_selection import StratifiedKFold, train_test_split
 
 from app.jobs.signals import JobStopped
+from app.ml import hyperparams as H
 from app.ml.anomaly import models as ad_models, prep as ad_prep, scores
 from app.ml.train import Result
 
@@ -105,6 +106,7 @@ class AdPlan:
     algorithms: list[str]
     metric: str
     budget_seconds: float
+    hyperparams: dict = field(default_factory=dict)   # model -> the user's choices (Phase 7H)
 
 
 class _OutOfTime(Exception):
@@ -154,6 +156,9 @@ class AdTrainer:
             sets.append(score_rows(fit(d, algorithm, params, rows), d, compare))
         return scores.stability(sets)
 
+    def _overrides(self, algorithm: str) -> dict:
+        return (self.plan.hyperparams or {}).get(algorithm) or {}
+
     def _label(self, algorithm: str) -> str:
         return ad_models.ALGORITHMS[algorithm].label
 
@@ -177,8 +182,9 @@ class AdTrainer:
     def _defaults(self) -> None:
         for algorithm, result in self.results.items():
             started = time.perf_counter()
+            fixed = H.fixed_values(self._overrides(algorithm))
             try:
-                mean, std = self.evaluate(algorithm, {})
+                mean, std = self.evaluate(algorithm, fixed)
             except (_OutOfTime, JobStopped):
                 raise
             except Exception as e:  # noqa: BLE001 - one model failing must not stop the others
@@ -188,7 +194,8 @@ class AdTrainer:
                 self.on_event(f"{self._label(algorithm)} failed: {result.reason}", level="warning")
                 continue
             result.status, result.baseline, result.best, result.best_std = "trained", mean, mean, std
-            result.trials, result.seconds, result.params = 1, result.seconds + time.perf_counter() - started, {}
+            result.trials, result.seconds = 1, result.seconds + time.perf_counter() - started
+            result.params = dict(fixed)
             self.on_result(result)
             self.on_event(f"{self._label(algorithm)} {self.plan.metric} {mean:.4f} (±{std:.4f}, "
                           f"{result.seconds:.1f}s)", level="progress",
@@ -197,7 +204,9 @@ class AdTrainer:
     def _tune(self) -> None:
         tunable = [r for r in self.results.values()
                    if r.status == "trained" and ad_models.ALGORITHMS[r.algorithm].space is not None
-                   and r.best < PERFECT]
+                   and r.best < PERFECT
+                   and not H.all_fixed(H.describe(ad_models.ALGORITHMS[r.algorithm].space),
+                                       self._overrides(r.algorithm))]
         survivors = sorted(tunable, key=lambda r: r.best, reverse=True)[:TOP_K]
         remaining = self.deadline - time.monotonic()
         if not survivors or remaining <= 2:
@@ -212,8 +221,10 @@ class AdTrainer:
         study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=self.data.seed))
 
         def objective(trial):
-            mean, std = self.evaluate(result.algorithm, algo.space(trial))
+            params = algo.space(H.OverrideTrial(trial, self._overrides(result.algorithm)))
+            mean, std = self.evaluate(result.algorithm, params)
             trial.set_user_attr("std", std)
+            trial.set_user_attr("params", params)
             return mean
 
         def after_trial(study_, trial):
@@ -221,7 +232,8 @@ class AdTrainer:
                 return
             result.trials += 1
             if result.best is None or trial.value > result.best:
-                result.best, result.best_std, result.params = trial.value, trial.user_attrs.get("std"), trial.params
+                result.best, result.best_std = trial.value, trial.user_attrs.get("std")
+                result.params = trial.user_attrs.get("params", trial.params)
                 self.on_result(result)
                 self.on_event(f"{algo.label} trial {result.trials}: new best {self.plan.metric} {trial.value:.4f}",
                               level="progress", data={"algorithm": result.algorithm, "score": round(trial.value, 6)})

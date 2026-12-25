@@ -55,6 +55,15 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def node_params(user: dict | None) -> dict:
+    """The settings a node GNN trains with: ours, with the user's fixed values on top (Phase 7H)."""
+    return {**gnn.DEFAULTS, **(user or {})}
+
+
+def link_params(user: dict | None) -> dict:
+    return {**gnn.DEFAULTS, "dropout": 0.0, **(user or {})}
+
+
 # --- node prediction ---------------------------------------------------------------------
 
 def node_inputs(task: GT.NodeTask):
@@ -70,7 +79,7 @@ def node_inputs(task: GT.NodeTask):
     return fit_idx, val_idx, X, classification, n_classes, y_mean, y_std
 
 
-def node_package(task: GT.NodeTask, algorithm: str, folder: Path, seconds: int) -> dict:
+def node_package(task: GT.NodeTask, algorithm: str, folder: Path, seconds: int, params: dict | None = None) -> dict:
     kind = ALGORITHMS[algorithm].gnn
     fit_idx, val_idx, X, classification, n_classes, y_mean, y_std = node_inputs(task)
     folder.mkdir(parents=True, exist_ok=True)
@@ -82,13 +91,13 @@ def node_package(task: GT.NodeTask, algorithm: str, folder: Path, seconds: int) 
     _save(folder, x=X.astype(np.float32), train_idx=fit_idx.astype(np.int64), train_y=labels(fit_idx),
           val_idx=val_idx.astype(np.int64), val_y=labels(val_idx))
     _adjacency(folder, gnn._norm(kind, task.adj))
-    config = {"task": "node", "kind": kind, "params": dict(gnn.DEFAULTS), "classification": classification,
+    config = {"task": "node", "kind": kind, "params": node_params(params), "classification": classification,
               "d_out": n_classes if classification else 1, "seed": task.seed, "seconds": seconds}
     (folder / "config.json").write_text(json.dumps(config), encoding="utf-8")
     return config
 
 
-def link_package(task: GT.LinkTask, folder: Path, seconds: int) -> dict:
+def link_package(task: GT.LinkTask, folder: Path, seconds: int, params: dict | None = None) -> dict:
     X = GT.link_matrix(task.node_features)
     n_val = len(task.split.val)
     folder.mkdir(parents=True, exist_ok=True)
@@ -96,7 +105,7 @@ def link_package(task: GT.LinkTask, folder: Path, seconds: int) -> dict:
           train_pos=np.column_stack([task.g_train.src, task.g_train.dst]).astype(np.int64),
           val_pos=task.val_pairs[:n_val].astype(np.int64), val_neg=task.val_pairs[n_val:].astype(np.int64))
     _adjacency(folder, gnn.mean_norm(task.adj_train))
-    params = {**gnn.DEFAULTS, "dropout": 0.0}
+    params = link_params(params)
     config = {"task": "link", "kind": "sage", "params": params, "classification": False, "d_out": params["hidden"],
               "seed": task.seed, "seconds": seconds}
     (folder / "config.json").write_text(json.dumps(config), encoding="utf-8")
@@ -123,10 +132,11 @@ def load_state(path: Path, kind: str, d_in: int, hidden: int, d_out: int, dropou
     return state
 
 
-def node_fit(task: GT.NodeTask, algorithm: str, weights: Path, log: dict, metric: str) -> tuple[gnn.GnnFit, np.ndarray]:
+def node_fit(task: GT.NodeTask, algorithm: str, weights: Path, log: dict, metric: str,
+             params: dict | None = None) -> tuple[gnn.GnnFit, np.ndarray]:
     kind = ALGORITHMS[algorithm].gnn
     fit_idx, val_idx, X, classification, n_classes, y_mean, y_std = node_inputs(task)
-    params = dict(gnn.DEFAULTS)
+    params = node_params(params)
     d_out = n_classes if classification else 1
     state = load_state(weights, kind, X.shape[1], params["hidden"], d_out, params["dropout"])
     fit = gnn.GnnFit(kind, params, state, X.shape[1], d_out, 0.0, int(log.get("epochs") or 0),
@@ -140,9 +150,10 @@ def node_fit(task: GT.NodeTask, algorithm: str, weights: Path, log: dict, metric
     return fit, X
 
 
-def link_fit(task: GT.LinkTask, weights: Path, log: dict, metric: str) -> tuple[gnn.GnnFit, np.ndarray]:
+def link_fit(task: GT.LinkTask, weights: Path, log: dict, metric: str,
+             params: dict | None = None) -> tuple[gnn.GnnFit, np.ndarray]:
     X = GT.link_matrix(task.node_features)
-    params = {**gnn.DEFAULTS, "dropout": 0.0}
+    params = link_params(params)
     state = load_state(weights, "sage", X.shape[1], params["hidden"], params["hidden"], params["dropout"])
     fit = gnn.GnnFit("sage", params, state, X.shape[1], params["hidden"], 0.0, int(log.get("epochs") or 0),
                      float(log.get("seconds") or 0), history=list(log.get("val_loss_history") or []))
@@ -184,7 +195,8 @@ def _log(path: Path) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def train(ctx: RemoteContext, task, kind: str, key: str, metric: str, seconds: float) -> tuple[gnn.GnnFit, dict]:
+def train(ctx: RemoteContext, task, kind: str, key: str, metric: str, seconds: float,
+          params: dict | None = None) -> tuple[gnn.GnnFit, dict]:
     """Upload (training data only), train on the provider's GPU, download, check and score here.
     Returns (fit, info for model_candidates.details.remote). Raises runner.RemoteFailed / JobStopped."""
     folder = ctx.root / key.removeprefix("graph_")      # short: Windows paths stop at 260 characters
@@ -198,9 +210,9 @@ def train(ctx: RemoteContext, task, kind: str, key: str, metric: str, seconds: f
         if not job_state.get("dataset_ref"):          # a new run: build the package again (deterministic)
             shutil.rmtree(folder, ignore_errors=True)
             if kind == "node":
-                node_package(task, key, upload, run_seconds)
+                node_package(task, key, upload, run_seconds, params)
             else:
-                link_package(task, upload, run_seconds)
+                link_package(task, upload, run_seconds, params)
     state = {"slug": slug, "job": job_state}
 
     def save(job: dict) -> None:
@@ -217,14 +229,15 @@ def train(ctx: RemoteContext, task, kind: str, key: str, metric: str, seconds: f
         raise runner.RemoteFailed("invalid", f"the {ctx.provider.label} run finished without weights.npz")
     log = _log(output / "train_log.json")
     try:
-        fit, _ = (node_fit(task, key, weights, log, metric) if kind == "node" else link_fit(task, weights, log, metric))
+        fit, _ = (node_fit(task, key, weights, log, metric, params) if kind == "node"
+                  else link_fit(task, weights, log, metric, params))
     except WeightsRejected as exc:
         raise runner.RemoteFailed("invalid", f"the returned weights were refused: {exc}") from None
     info = {"provider": ctx.provider.name, "label": ctx.provider.label, "where": "kaggle",
             "weights": weights.relative_to(ctx.root).as_posix(), "sha256": sha256(weights),
             "device": str(log.get("device") or "unknown")[:80], "epochs": fit.epochs,
             "best_epoch": log.get("best_epoch"), "remote_seconds": log.get("seconds"),
-            "url": job_state.get("url"), "leftovers": job_state.get("leftovers") or [],
+            "url": job_state.get("url"), "leftovers": job_state.get("leftovers") or [], "params": params or {},
             "rescored_here": True}
     ctx.save_state(key, {**state, "result": info})
     return fit, info
@@ -238,4 +251,5 @@ def load_fit(task, kind: str, key: str, metric: str, info: dict, root: Path) -> 
     if sha256(path) != info.get("sha256"):
         raise WeightsRejected("the downloaded weights changed since training")
     log = {"epochs": info.get("epochs"), "seconds": info.get("remote_seconds")}
-    return node_fit(task, key, path, log, metric) if kind == "node" else link_fit(task, path, log, metric)
+    user = info.get("params") or {}
+    return node_fit(task, key, path, log, metric, user) if kind == "node" else link_fit(task, path, log, metric, user)

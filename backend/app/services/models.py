@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session
 from app.core.errors import NotFound
 from app.ml.metrics import LOWER_IS_BETTER
 from app.ml.catalog import describe
-from app.models import ModelCandidate, Notification, Workflow
+from app.ml import hyperparams as HP
+from app.models import ApprovalRequest, ModelCandidate, Notification, Workflow
 from app.repositories.tenant import TenantContext
 from app.services.storage import get_storage
 
@@ -42,8 +43,22 @@ def _public_details(details: dict | None) -> dict:
     return out
 
 
+TRAINING_GATES = ("training_plan", "ts_training_plan", "anomaly_training_plan", "nlp_training_plan",
+                  "graph_training_plan", "vision_training_plan")
+
+
+def _user_hyperparams(db: Session, workflow: Workflow) -> dict:
+    """The hyperparameters the user set on the approved training plan (Phase 7H)."""
+    approval = db.scalars(select(ApprovalRequest).where(
+        ApprovalRequest.workflow_id == workflow.id, ApprovalRequest.kind.in_(TRAINING_GATES),
+        ApprovalRequest.status == "approved").order_by(ApprovalRequest.decided_at.desc()).limit(1)).first()
+    actions = ((approval.decision or {}).get("actions") if approval else None) or {}
+    return actions.get("hyperparams") or {} if isinstance(actions, dict) else {}
+
+
 def leaderboard(db: Session, workflow: Workflow) -> list[dict]:
     rows = db.scalars(select(ModelCandidate).where(ModelCandidate.workflow_id == workflow.id)).all()
+    chosen = _user_hyperparams(db, workflow)
     out = []
     for row in sorted(rows, key=_sort_key):
         label, family = describe(row.algorithm)
@@ -52,7 +67,8 @@ def leaderboard(db: Session, workflow: Workflow) -> list[dict]:
             "family": family, "status": row.status, "reason": row.reason,
             "metric": row.metric, "lower_is_better": (row.metric or "") in LOWER_IS_BETTER,
             "cv_mean": row.cv_mean, "cv_std": row.cv_std, "baseline_score": row.baseline_score,
-            "params": row.params or {}, "trials": row.trials, "fit_seconds": row.fit_seconds,
+            "params": row.params or {}, "params_source": HP.sources(chosen.get(row.algorithm), row.params or {}),
+            "trials": row.trials, "fit_seconds": row.fit_seconds,
             "rank": row.rank, "test_metrics": row.test_metrics or {}, "details": _public_details(row.details),
             "download_available": bool(row.artifact_key), "updated_at": row.updated_at,
         })

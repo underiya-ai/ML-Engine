@@ -42,6 +42,7 @@ class RemoteJob:
     should_stop: Callable[[], str | None]
     save_state: Callable[[dict], None]
     state: dict = field(default_factory=dict)
+    internet: bool = False        # the run downloads a pinned model (Phase 7R2); graph runs stay offline
 
 
 class RemoteFailed(Exception):
@@ -133,7 +134,7 @@ def run(provider: Provider, creds: Credentials, job: RemoteJob) -> list[Path]:
             job.on_event(f"{label}: starting the run on a GPU (time limit {job.run_seconds // 60} min)")
             _phase(job, "starting")
             sub = _call(job, creds, "Starting the run failed", provider.submit, work, job.slug, job.script.name,
-                        [job.state["dataset_ref"]], job.run_seconds)
+                        [job.state["dataset_ref"]], job.run_seconds, job.internet)
             _save(job, kernel_ref=sub.kernel_ref, url=sub.url, started_at=time.time())
         started = job.state.get("started_at") or time.time()
         deadline = started + job.run_seconds + settings.remote_queue_minutes * 60

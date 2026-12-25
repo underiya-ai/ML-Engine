@@ -155,13 +155,13 @@ def test_time_series_is_detected_and_reported(client, register):
     assert any("daily" in e for e in run["routing"]["evidence"]["time_series"])
 
 
-def test_image_dataset_stops_as_unsupported(client, register):
+def test_image_names_without_images_stop_with_advice(client, register):
     csv = "image,label\n" + "".join(f"img_{i:03d}.jpg,{'cat' if i % 2 else 'dog'}\n" for i in range(30))
     alice = register()
     dataset_id, started = _start(alice, client, csv)
     run = started.json()
     assert run["status"] == "unsupported" and run["modality"] == "image"
-    assert "not available yet" in run["report"]["message"]
+    assert "Upload a ZIP of the images" in run["report"]["message"]
     versions_list = client.get(f"/api/v1/datasets/{dataset_id}/versions", headers=alice.headers()).json()
     assert len(versions_list) == 1  # nothing was changed
 

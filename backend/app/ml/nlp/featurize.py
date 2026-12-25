@@ -113,8 +113,8 @@ def embed(texts: list[str], model_key: str, cache_file: Path | None = None) -> n
 
 def _load_cache(path: Path, model_key: str) -> None:
     try:
-        data = np.load(path, allow_pickle=False)
-        keys, vectors = data["keys"], data["vectors"]
+        with np.load(path, allow_pickle=False) as data:     # closed at once: Windows locks open files
+            keys, vectors = data["keys"], data["vectors"]
     except (OSError, ValueError, KeyError):
         return
     with _memory_lock:
@@ -128,8 +128,8 @@ def _save_cache(path: Path, model_key: str, keys: list[str], vectors: np.ndarray
     old_keys, old_vectors = np.array([], dtype="<U32"), np.zeros((0, vectors.shape[1]), np.float32)
     if path.exists():
         try:
-            data = np.load(path, allow_pickle=False)
-            old_keys, old_vectors = data["keys"], data["vectors"]
+            with np.load(path, allow_pickle=False) as data:
+                old_keys, old_vectors = data["keys"], data["vectors"]
         except (OSError, ValueError, KeyError):
             pass
     tmp = path.with_suffix(".part.npz")
@@ -189,11 +189,17 @@ class SetFitText(BaseEstimator, TransformerMixin):
     """Fine-tunes a copy of the pretrained model on the training labels, then encodes with it."""
 
     def __init__(self, columns: list[str], model_key: str = "minilm_en", seed: int = 0,
-                 max_seconds: float = SETFIT_MAX_SECONDS):
+                 max_seconds: float = SETFIT_MAX_SECONDS, lr: float = SETFIT_LR,
+                 pairs_per_text: int = SETFIT_PAIRS_PER_TEXT, max_pairs: int = SETFIT_MAX_PAIRS,
+                 batch: int = SETFIT_BATCH):
         self.columns = columns
         self.model_key = model_key
         self.seed = seed
         self.max_seconds = max_seconds
+        self.lr = lr
+        self.pairs_per_text = pairs_per_text
+        self.max_pairs = max_pairs
+        self.batch = batch
 
     def fit(self, X, y=None):
         if y is None:
@@ -205,14 +211,15 @@ class SetFitText(BaseEstimator, TransformerMixin):
         texts = join_columns(X, self.columns).tolist()
         model = copy.deepcopy(pretrained.load_embedder(self.model_key))
         model.max_seq_length = MAX_TOKENS
-        pairs = contrastive_pairs(np.asarray(y), self.seed)
-        optimizer = torch.optim.AdamW(model.parameters(), lr=SETFIT_LR)
+        pairs = contrastive_pairs(np.asarray(y), self.seed, int(self.pairs_per_text), int(self.max_pairs))
+        optimizer = torch.optim.AdamW(model.parameters(), lr=float(self.lr))
+        size = int(self.batch)
         model.train()
         started, steps = time.monotonic(), 0
-        for start in range(0, len(pairs), SETFIT_BATCH):
+        for start in range(0, len(pairs), size):
             if time.monotonic() - started > self.max_seconds:
                 break
-            batch = pairs[start:start + SETFIT_BATCH]
+            batch = pairs[start:start + size]
             a = model(model.preprocess([texts[i] for i, _, _ in batch]))["sentence_embedding"]
             b = model(model.preprocess([texts[j] for _, j, _ in batch]))["sentence_embedding"]
             target = torch.tensor([s for _, _, s in batch], dtype=torch.float32)
@@ -225,7 +232,7 @@ class SetFitText(BaseEstimator, TransformerMixin):
         self.model_ = model
         self.steps_ = steps
         self.pairs_ = len(pairs)
-        self.epochs_ = round(steps * SETFIT_BATCH / max(len(pairs), 1), 3)
+        self.epochs_ = round(steps * size / max(len(pairs), 1), 3)
         return self
 
     def transform(self, X):
@@ -233,6 +240,37 @@ class SetFitText(BaseEstimator, TransformerMixin):
 
     def get_feature_names_out(self, input_features=None):
         return np.asarray([f"tuned_{i}" for i in range(pretrained.EMBEDDERS[self.model_key].dim)], dtype=object)
+
+
+class RemoteSetFitText(SetFitText):
+    """A model fine-tuned on a remote GPU (Phase 7R2): fit() loads the downloaded weights into the
+    server's own copy of the pinned model (hash checked) and never fine-tunes again."""
+
+    def __init__(self, columns: list[str], model_key: str = "minilm_en", weights: str | None = None,
+                 sha256: str | None = None, steps: int | None = None, pairs: int | None = None,
+                 epochs: float | None = None, max_seconds: float = SETFIT_MAX_SECONDS):
+        self.columns = columns
+        self.model_key = model_key
+        self.weights = weights
+        self.sha256 = sha256
+        self.steps = steps
+        self.pairs = pairs
+        self.epochs = epochs
+        self.max_seconds = max_seconds       # kept so the trainer's set_params works; unused
+
+    def fit(self, X, y=None):
+        from app.ml.graph.remote import sha256 as file_hash
+        from app.ml.nlp import remote
+
+        path = Path(self.weights or "")
+        if not path.is_file():
+            raise remote.WeightsRejected("the downloaded weights are missing; retry the training step")
+        if file_hash(path) != self.sha256:
+            raise remote.WeightsRejected("the downloaded weights changed since training")
+        self.model_ = remote.load_finetuned(self.model_key, path)
+        self.revision_ = pretrained.EMBEDDERS[self.model_key].revision
+        self.steps_, self.pairs_, self.epochs_ = self.steps, self.pairs, self.epochs
+        return self
 
 
 def setfit_seconds(rows: int) -> float:

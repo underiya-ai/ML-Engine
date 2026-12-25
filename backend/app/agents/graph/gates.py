@@ -10,6 +10,8 @@ an edit passes the same rules as an agent's plan.
 
 import pandas as pd
 
+from app.ml import hyperparams as HP
+from app.agents import remote_plan
 from app.agents.graph import context
 from app.agents.graph.profiler import TABLE_MIN_UNIQUE, column_kind, id_column_ok, label_candidate
 from app.agents.tabular import training_support as support
@@ -219,7 +221,8 @@ def proposed_training(state) -> dict:
     out, evidence = _selection(state)
     return {"models": [m["algorithm"] for m in out.get("models", [])],
             "metric": out.get("metric") or evidence.get("default_metric"),
-            "budget_minutes": support.DEFAULT_BUDGET_MINUTES, "where": {}, "remote_consent": False}
+            "budget_minutes": support.DEFAULT_BUDGET_MINUTES, "where": {}, "remote_consent": False,
+            "hyperparams": {}}
 
 
 def _remote_payload(evidence: dict, enabled: bool) -> dict:
@@ -243,39 +246,19 @@ def training_payload(state) -> dict:
         options.append({**item, "selected": item["algorithm"] in chosen, "agent_reason": chosen.get(item["algorithm"]),
                         "warning": warning, "disabled": bool(item["unavailable"])})
     return {**proposed_training(state), "problem_type": evidence.get("problem_type"), "profile": evidence.get("profile"),
-            "selection_reason": out.get("reason"), "model_options": options, "metrics": evidence.get("metrics", []),
+            "selection_reason": out.get("reason"),
+            "model_options": HP.with_specs(options, "graph", evidence.get("problem_type")), "metrics": evidence.get("metrics", []),
             "budget_range": [support.MIN_BUDGET_MINUTES, support.MAX_BUDGET_MINUTES],
             "notes": evidence.get("notes", []), "remote": _remote_payload(evidence, remote_access.workspace_allows(state))}
 
 
 def _validate_where(state, plan: dict, shortlist: dict, errors: list) -> None:
-    where = plan.get("where") or {}
-    if not isinstance(where, dict):
-        errors.append({"column": "where", "reason": "where must map a model to 'cpu' or 'kaggle'"})
-        plan["where"] = {}
-        return
-    clean = {}
-    for key, value in where.items():
-        if value not in WHERE:
-            errors.append({"column": f"where.{key}", "reason": "must be 'cpu' or 'kaggle'"})
-        elif key not in plan["models"]:
-            continue                                   # a model that was unticked: ignore its choice
-        elif value == "kaggle" and (shortlist.get(key) or {}).get("kind") != "gnn":
-            errors.append({"column": f"where.{key}", "reason": "only graph neural networks can run on a remote GPU"})
-        elif value == "kaggle":
-            clean[key] = "kaggle"
-    plan["where"] = clean
-    consent = plan.get("remote_consent") is True
-    plan["remote_consent"] = consent and bool(clean)
-    if clean and not consent:
-        errors.append({"column": "remote_consent",
-                       "reason": "tick the box that allows uploading the training data to your Kaggle account"})
-    if clean and not remote_access.workspace_allows(state):
-        errors.append({"column": "where", "reason": remote_access.REMOTE_OFF})
+    remote_plan.validate_where(state, plan, lambda k: (shortlist.get(k) or {}).get("kind") == "gnn",
+                               "graph neural networks", errors)
 
 
 def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
-    keys = ("models", "metric", "budget_minutes", "where", "remote_consent")
+    keys = ("models", "metric", "budget_minutes", "where", "remote_consent", "hyperparams")
     plan = {**proposed_training(state), **{k: v for k, v in (edits or {}).items() if k in keys and v is not None}}
     _, evidence = _selection(state)
     shortlist = {s["algorithm"]: s for s in evidence.get("shortlist", [])}
@@ -298,11 +281,11 @@ def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
         errors.append({"column": "budget_minutes",
                        "reason": f"budget must be {support.MIN_BUDGET_MINUTES}-{support.MAX_BUDGET_MINUTES} minutes"})
     _validate_where(state, plan, shortlist, errors)
+    HP.check_plan(plan, "graph", evidence.get("problem_type"), {k: s["label"] for k, s in shortlist.items()}, errors)
     return plan, errors
 
 
-def uses_remote(plan: dict) -> bool:
-    return any(v == "kaggle" for v in (plan.get("where") or {}).values())
+uses_remote = remote_plan.uses_remote
 
 
 # --- communities -----------------------------------------------------------------------

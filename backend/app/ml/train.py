@@ -20,6 +20,7 @@ from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.pipeline import Pipeline
 
 from app.jobs.signals import JobStopped
+from app.ml import hyperparams as H
 from app.ml import metrics as M
 from app.ml.models import ALGORITHMS
 
@@ -38,6 +39,7 @@ class TrainingPlan:
     metric: str
     folds: int
     budget_seconds: float
+    hyperparams: dict = field(default_factory=dict)   # model -> the user's choices (Phase 7H); empty = Auto
 
 
 @dataclass
@@ -122,6 +124,12 @@ class Trainer:
                     raise optuna.TrialPruned()
         return float(np.mean(scores)), float(np.std(scores))
 
+    def _overrides(self, algorithm: str) -> dict:
+        return (self.plan.hyperparams or {}).get(algorithm) or {}
+
+    def _specs(self, algorithm: str) -> list[dict]:
+        return H.describe(self.registry[algorithm].space, self.problem)
+
     def _show(self, score: float | None) -> str:
         return "n/a" if score is None else f"{M.to_display(self.plan.metric, score):.4f}"
 
@@ -145,8 +153,11 @@ class Trainer:
     def _baselines(self) -> None:
         for algorithm, result in self.results.items():
             started = time.perf_counter()
+            fixed = H.fixed_values(self._overrides(algorithm))
+            if fixed:
+                result.params = dict(fixed)
             try:
-                mean, std = self.evaluate(algorithm, {})
+                mean, std = self.evaluate(algorithm, fixed)
             except (_OutOfTime, JobStopped):
                 raise
             except Exception as e:
@@ -168,6 +179,10 @@ class Trainer:
         for result in fixed:  # a fixed recipe (e.g. fine-tuning): repeating it would only cost time
             self.on_event(f"{self.registry[result.algorithm].label}: fixed recipe, not tuned")
         trained = [r for r in trained if r not in fixed]
+        set_by_user = [r for r in trained if H.all_fixed(self._specs(r.algorithm), self._overrides(r.algorithm))]
+        for result in set_by_user:
+            self.on_event(f"{self.registry[result.algorithm].label}: every hyperparameter set by you, not tuned")
+        trained = [r for r in trained if r not in set_by_user]
         survivors = sorted(trained, key=lambda r: r.best, reverse=True)[:TOP_K]
         for dropped in sorted(trained, key=lambda r: r.best, reverse=True)[TOP_K:]:
             self.on_event(f"{self.registry[dropped.algorithm].label}: kept at baseline (not in the top {TOP_K})")
@@ -198,9 +213,10 @@ class Trainer:
         algo = self.registry[result.algorithm]
 
         def objective(trial: optuna.Trial) -> float:
-            params = algo.space(trial, self.problem)
+            params = algo.space(H.OverrideTrial(trial, self._overrides(result.algorithm)), self.problem)
             mean, std = self.evaluate(result.algorithm, params, trial)
             trial.set_user_attr("std", std)
+            trial.set_user_attr("params", params)
             return mean
 
         def after_trial(study_: optuna.Study, trial: optuna.trial.FrozenTrial) -> None:
@@ -208,7 +224,8 @@ class Trainer:
                 return
             result.trials += 1
             if result.best is None or trial.value > result.best:
-                result.best, result.best_std, result.params = trial.value, trial.user_attrs.get("std"), trial.params
+                result.best, result.best_std = trial.value, trial.user_attrs.get("std")
+                result.params = trial.user_attrs.get("params", trial.params)
                 self.on_result(result)
                 self.on_event(f"{algo.label} trial {result.trials}: new best {self.plan.metric} "
                               f"{self._show(trial.value)}", level="progress",

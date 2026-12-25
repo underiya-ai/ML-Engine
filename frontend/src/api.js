@@ -194,6 +194,16 @@ export const api = {
     Object.assign(document.createElement("a"), { href: url, download: filename }).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
+  // Phase 7e: image datasets. A thumbnail needs the auth header, so it is fetched as a blob URL
+  thumbnail: async (datasetId, version, row, size = 160) => {
+    const blob = await (await raw(`/datasets/${datasetId}/versions/${version}/images/${row}/thumbnail${query({ size })}`)).blob();
+    return URL.createObjectURL(blob);
+  },
+  predictImage: (id, version, files) => {
+    const form = new FormData();
+    [...files].forEach((f) => form.append("files", f));
+    return request(`/models/${id}/predict-image${query({ version })}`, { method: "POST", body: form });
+  },
   trackingStatus: () => request("/tracking/status"),
   apiKeys: () => request("/api-keys"),
   createApiKey: (body) => request("/api-keys", json("POST", body)),

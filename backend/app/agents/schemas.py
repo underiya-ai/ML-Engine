@@ -428,3 +428,26 @@ class CommunityName(BaseModel):
 
 class CommunityNames(BaseModel):
     names: list[CommunityName] = Field(default_factory=list)
+
+
+# --- Phase 7e: Vision (images) ------------------------------------------------------------
+
+class VisionProfile(BaseModel):
+    """Rules only: what the image dataset holds (counts, classes, broken files, duplicates)."""
+    images: int
+    usable: int
+    broken: int = 0
+    labelled: int = 0
+    unlabelled: int = 0
+    classes: dict[str, int] = Field(default_factory=dict)
+    exact_duplicates: int = 0
+    conflicting_duplicates: int = 0
+    small_images: int = 0
+
+
+class VisionProblem(BaseModel):
+    task: Literal["classification", "explore"]
+    classes: list[str] = Field(default_factory=list)
+    backbones: list[str] = Field(default_factory=list)
+    drop_duplicates: bool = True
+    reason: str = ""

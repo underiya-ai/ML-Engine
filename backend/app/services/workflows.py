@@ -57,6 +57,8 @@ ARTIFACTS = {
     "graph_prepared": "graph_prepared_file_path",
     "graph_nodes": "graph_nodes_file_path",
     "graph_links": "graph_links_file_path",
+    "images_prepared": "images_prepared_file_path",
+    "images_clusters": "images_clusters_file_path",
 }
 # Result tables (one row per node / per suggested link), not edge lists: never the input of a new graph run
 RESULT_STAGES = {"graph_nodes", "graph_links"}

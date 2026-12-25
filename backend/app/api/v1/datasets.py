@@ -2,7 +2,7 @@ import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from app.api.deps import DbSession, client_ip, require
 from app.core.errors import BadRequest, NotFound
@@ -127,6 +127,16 @@ def get_version(dataset_id: uuid.UUID, version: int, ctx: Reader, db: DbSession)
 def preview_version(dataset_id: uuid.UUID, version: int, ctx: Reader, db: DbSession,
                     rows: int = Query(20, ge=1, le=200)):
     return dataset_service.preview(dataset_service.get_version(db, ctx, _dataset(db, ctx, dataset_id), version), rows)
+
+
+@router.get("/{dataset_id}/versions/{version}/images/{row}/thumbnail")
+def image_thumbnail(dataset_id: uuid.UUID, version: int, row: int, ctx: Reader, db: DbSession,
+                    size: int = Query(256, ge=32, le=512)):
+    """Image datasets: a small JPEG of one image (re-encoded; the uploaded file is never served as is)."""
+    dataset = _dataset(db, ctx, dataset_id)
+    data = dataset_service.thumbnail(dataset, dataset_service.get_version(db, ctx, dataset, version), row, size)
+    return Response(content=data, media_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/{dataset_id}/versions/{version}/download")

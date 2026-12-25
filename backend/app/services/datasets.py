@@ -14,15 +14,17 @@ from app.core.errors import BadRequest, Conflict, NotFound
 from app.core.json_utils import to_jsonable
 from app.models import Dataset, DatasetVersion, Job, Workflow
 from app.repositories.tenant import DatasetRepository, DatasetVersionRepository, TenantContext
-from app.services import audit, versions
+from app.services import audit, image_zip, versions
 from app.services.storage import dataset_prefix, get_storage, workflow_prefix
-from app.services.tabular_io import choose_encoding, read_table
+from app.services.tabular_io import choose_encoding, file_stats, read_table
 
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_EXTENSIONS = {".csv"}
+ALLOWED_EXTENSIONS = {".csv", ".zip"}
 ORIGINAL_FILE = "original.csv"
+ORIGINAL_ZIP = "original.zip"
+IMAGE_MANIFEST = "images.parquet"
 VALIDATION_ROWS = 1000
 
 
@@ -31,7 +33,7 @@ def _clean_display_name(filename: str) -> str:
     if not name:
         raise BadRequest("File name is missing")
     if Path(name).suffix.lower() not in ALLOWED_EXTENSIONS:
-        raise BadRequest("Only CSV files are allowed", code="unsupported_file_type")
+        raise BadRequest("Only CSV files, or a ZIP of images, are allowed", code="unsupported_file_type")
     return name[:255]
 
 
@@ -61,15 +63,27 @@ def upload(
     storage = get_storage()
     dataset_id = uuid.uuid4()
     prefix = dataset_prefix(ctx.organization_id, ctx.workspace_id, dataset_id)
-    key = f"{prefix}/{ORIGINAL_FILE}"
+    is_zip = Path(display_name).suffix.lower() == ".zip"
+    key = f"{prefix}/{ORIGINAL_ZIP if is_zip else ORIGINAL_FILE}"
 
     stats = storage.save_stream(key, stream, get_settings().max_upload_mb * 1024 * 1024)
+    uploaded_bytes = stats.size
 
+    images_report = None
     try:
         path = storage.path(key)
-        encoding = choose_encoding(path, stats)
-        sample = _read_sample(path, encoding)
+        if is_zip:  # Phase 7e: the ZIP stays as uploaded; version 1 is the manifest of its images
+            manifest, images_report = image_zip.extract(path, prefix, storage)
+            key = f"{prefix}/{IMAGE_MANIFEST}"
+            manifest.to_parquet(storage.path(key), index=False, engine="pyarrow")
+            stats, encoding, sample = file_stats(storage.path(key)), None, manifest
+        else:
+            encoding = choose_encoding(path, stats)
+            sample = _read_sample(path, encoding)
     except BadRequest:
+        storage.delete_prefix(prefix)
+        raise
+    except Exception:
         storage.delete_prefix(prefix)
         raise
 
@@ -81,19 +95,23 @@ def upload(
             name=display_name,
             original_filename=display_name,
             storage_key=key,
-            size_bytes=stats.size,
+            size_bytes=uploaded_bytes,
             columns=int(sample.shape[1]),
             latest_version=1,
             created_by=ctx.user.id,
         )
     )
-    version = versions.create_original(db, ctx, dataset, key=key, stats=stats, encoding=encoding, sample=sample)
+    version = versions.create_original(db, ctx, dataset, key=key, stats=stats, encoding=encoding, sample=sample,
+                                       fmt="parquet" if is_zip else "csv", rows=len(sample) if is_zip else None)
+    if is_zip:
+        dataset.rows = len(sample)
     duplicate = DatasetVersionRepository(db, ctx).find_by_sha256_in_workspace(stats.sha256, dataset.id)
 
     audit.record(db, "dataset.upload", user_id=ctx.user.id, organization_id=ctx.organization_id,
                  resource_type="dataset", resource_id=dataset.id,
                  details={"name": display_name, "size_bytes": stats.size, "sha256": stats.sha256,
-                          "encoding": encoding, "duplicate_of": str(duplicate.id) if duplicate else None},
+                          "encoding": encoding, "duplicate_of": str(duplicate.id) if duplicate else None,
+                          **({"images": images_report} if images_report else {})},
                  ip=ip)
     return dataset, version, duplicate
 
@@ -137,3 +155,36 @@ def preview(version: DatasetVersion, rows: int) -> dict:
         "columns": df.columns.tolist(),
         "rows": to_jsonable(df.astype(object).where(df.notna(), None).values.tolist()),
     }
+
+
+def image_path(dataset: Dataset, version: DatasetVersion, row: int) -> Path:
+    """The file of one image of an image dataset version (row = 0-based manifest row)."""
+    if version.format != "parquet":
+        raise NotFound("Image")
+    import pyarrow.parquet as pq
+
+    path = versions.path_of(version)
+    try:
+        table = pq.read_table(path, columns=["image"])
+    except (KeyError, ValueError, OSError):
+        raise NotFound("Image")
+    if not 0 <= row < table.num_rows:
+        raise NotFound("Image")
+    key = str(table.column("image")[row].as_py() or "")
+    prefix = dataset_prefix(dataset.organization_id, dataset.workspace_id, dataset.id) + f"/{image_zip.IMAGES_FOLDER}/"
+    if not key.startswith(prefix) or ".." in key:      # only this dataset's own images, never another file
+        raise NotFound("Image")
+    file = get_storage().path(key)
+    if not file.is_file():
+        raise NotFound("Image")
+    return file
+
+
+def thumbnail(dataset: Dataset, version: DatasetVersion, row: int, size: int) -> bytes:
+    from app.ml.vision import images
+
+    try:
+        return images.thumbnail(image_path(dataset, version, row), size)
+    except images.BadImage as exc:
+        raise BadRequest(f"This image cannot be shown: {exc}", code="broken_image")
+

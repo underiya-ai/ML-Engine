@@ -26,7 +26,7 @@ NEXT_STEP = {
     "text": "ML Pipeline (Data type: Text): predict a label from the text or find topics",
     "graph": "ML Pipeline (Data type: Graph): predict node labels, suggest new links or find communities",
     "anomaly": "ML Pipeline (Data type: Find unusual rows): score every row and flag the unusual ones",
-    "image": "Images are not supported yet (Computer Vision comes in a later phase)",
+    "image": "ML Pipeline (Data type: Images): classify images by their folders, or find groups and duplicates",
 }
 
 

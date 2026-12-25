@@ -15,13 +15,16 @@ from app.agents.graph import gates as graph
 from app.agents.nlp import gates as nlp
 from app.agents.tabular import gates as tabular
 from app.agents.timeseries import gates as timeseries
+from app.agents.vision import gates as vision
 
 
 GATE_NODES = {**tabular.GATE_NODES, **timeseries.GATE_NODES, **anomaly.GATE_NODES, **nlp.GATE_NODES,
-              **graph.GATE_NODES}
+              **graph.GATE_NODES, **vision.GATE_NODES}
 
 
 def _module(kind: str):
+    if kind in vision.GATE_NODES:
+        return vision
     if kind in graph.GATE_NODES:
         return graph
     if kind in nlp.GATE_NODES:

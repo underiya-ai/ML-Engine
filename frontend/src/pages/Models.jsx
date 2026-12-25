@@ -194,6 +194,7 @@ function VersionPanel({ modelId, version }) {
   if (card.error) return <ErrorBox error={card.error} />;
   const c = card.data;
   const forecasting = c.problem_type === "forecasting";
+  const image = (c.input_schema || []).some((col) => col.kind === "image");
   return (
     <Card
       title={`Version ${version} · ${c.version.label}`}
@@ -203,7 +204,7 @@ function VersionPanel({ modelId, version }) {
       <Tabs
         tabs={[
           { id: "try", label: forecasting ? "Forecast" : "Try it" },
-          ...(forecasting ? [] : [{ id: "batch", label: "Batch CSV" }]),
+          ...(forecasting || image ? [] : [{ id: "batch", label: "Batch CSV" }]),
           { id: "card", label: "Model card" },
           { id: "api", label: "Use from code" },
         ]}
@@ -217,7 +218,14 @@ function VersionPanel({ modelId, version }) {
           ))}
         </div>
       )}
-      {tab === "try" && (forecasting ? <ForecastIt modelId={modelId} version={version} card={c} /> : <TryIt modelId={modelId} version={version} card={c} />)}
+      {tab === "try" &&
+        (forecasting ? (
+          <ForecastIt modelId={modelId} version={version} card={c} />
+        ) : image ? (
+          <ImageTryIt modelId={modelId} version={version} card={c} />
+        ) : (
+          <TryIt modelId={modelId} version={version} card={c} />
+        ))}
       {tab === "batch" && <BatchPredict modelId={modelId} version={version} card={c} />}
       {tab === "card" && <ModelCard card={c} />}
       {tab === "api" && <UseFromCode modelId={modelId} version={version} card={c} />}
@@ -547,8 +555,88 @@ function ModelCard({ card }) {
   );
 }
 
+// Phase 7e: an image model takes picture files (up to 10), not rows
+function ImageTryIt({ modelId, version, card }) {
+  const [files, setFiles] = useState([]);
+  const [previews, setPreviews] = useState([]);
+  const canPredict = useCan("model:predict");
+  const predict = useMutation({ mutationFn: () => api.predictImage(modelId, version, files) });
+  useEffect(() => {
+    const urls = files.map((f) => URL.createObjectURL(f));
+    setPreviews(urls);
+    return () => urls.forEach((u) => URL.revokeObjectURL(u));
+  }, [files]);
+  const rows = predict.data?.predictions || [];
+  return (
+    <div className="flex flex-col gap-3">
+      <label className="field">
+        <span>Choose up to 10 images (jpg, png, webp, bmp, gif, tiff; at most 10 MB each)</span>
+        <input
+          type="file"
+          multiple
+          accept=".jpg,.jpeg,.png,.webp,.bmp,.gif,.tif,.tiff"
+          onChange={(e) => {
+            setFiles([...e.target.files].slice(0, 10));
+            predict.reset();
+          }}
+        />
+      </label>
+      <div>
+        <button className="button" disabled={!files.length || !canPredict || predict.isPending} onClick={() => predict.mutate()}>
+          {predict.isPending ? "Predicting..." : `Predict ${files.length || ""} image${files.length === 1 ? "" : "s"}`}
+        </button>
+      </div>
+      {predict.error && <ErrorBox error={predict.error.message} />}
+      {files.length > 0 && (
+        <div className="thumb-row">
+          {files.map((f, i) => {
+            const row = rows[i];
+            const top = row?.probabilities ? Math.max(...Object.values(row.probabilities)) : null;
+            return (
+              <figure key={f.name + i} className="thumb" style={{ width: 120 }}>
+                <div className="thumb-box" style={{ width: 120, height: 120 }}>
+                  {previews[i] && <img src={previews[i]} alt={f.name} />}
+                </div>
+                <figcaption className="text-xs">
+                  {row ? (
+                    <>
+                      <Badge tone="blue">{String(row.prediction)}</Badge> {top !== null && `${(top * 100).toFixed(1)}%`}
+                    </>
+                  ) : (
+                    f.name
+                  )}
+                </figcaption>
+              </figure>
+            );
+          })}
+        </div>
+      )}
+      {predict.data && (
+        <p className="muted m-0 text-xs">
+          {predict.data.model} v{predict.data.version} · {predict.data.latency_ms} ms · classes: {(card.classes || []).join(", ")}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function UseFromCode({ modelId, version, card }) {
   const forecasting = card.problem_type === "forecasting";
+  if ((card.input_schema || []).some((col) => col.kind === "image")) {
+    const curl = `curl -X POST "${window.location.origin}/api/v1/models/${modelId}/predict-image?version=${version}" \\
+  -H "X-API-Key: <your key>" \\
+  -F "files=@photo1.jpg" -F "files=@photo2.png"`;
+    return (
+      <div className="flex flex-col gap-3 text-sm">
+        <p>
+          Image models take picture files (multipart form, field <code>files</code>, up to 10 per request). Leave out{" "}
+          <code>?version=</code> to always use the production version.
+        </p>
+        <pre className="log-box whitespace-pre-wrap">{curl}</pre>
+        <p className="muted">{card.usage?.note}</p>
+      </div>
+    );
+  }
   const payload = forecasting ? { horizon: card.forecast?.horizon ?? 7 } : { records: [card.example_record] };
   const body = JSON.stringify(payload, null, 2);
   const curl = `curl -X POST "${window.location.origin}/api/v1/models/${modelId}/${forecasting ? "forecast" : "predict"}?version=${version}" \\

@@ -113,8 +113,8 @@ def embed(texts: list[str], model_key: str, cache_file: Path | None = None) -> n
 
 def _load_cache(path: Path, model_key: str) -> None:
     try:
-        data = np.load(path, allow_pickle=False)
-        keys, vectors = data["keys"], data["vectors"]
+        with np.load(path, allow_pickle=False) as data:     # closed at once: Windows locks open files
+            keys, vectors = data["keys"], data["vectors"]
     except (OSError, ValueError, KeyError):
         return
     with _memory_lock:
@@ -128,8 +128,8 @@ def _save_cache(path: Path, model_key: str, keys: list[str], vectors: np.ndarray
     old_keys, old_vectors = np.array([], dtype="<U32"), np.zeros((0, vectors.shape[1]), np.float32)
     if path.exists():
         try:
-            data = np.load(path, allow_pickle=False)
-            old_keys, old_vectors = data["keys"], data["vectors"]
+            with np.load(path, allow_pickle=False) as data:
+                old_keys, old_vectors = data["keys"], data["vectors"]
         except (OSError, ValueError, KeyError):
             pass
     tmp = path.with_suffix(".part.npz")

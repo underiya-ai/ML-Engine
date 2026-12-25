@@ -334,6 +334,10 @@ def specs_for(agent: str, key: str, problem: str | None = None) -> list[dict]:
         if algo.kind == "features":
             return describe(algo.space, _problem(problem))
         return []
+    if agent == "vision":
+        from app.ml.vision.models import ALGORITHMS
+        algo = ALGORITHMS.get(key)
+        return describe(algo.space, "classification") if algo else []
     raise ValueError(f"unknown agent {agent!r}")
 
 

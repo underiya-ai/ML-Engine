@@ -8,6 +8,7 @@ import { Badge, BulletList, Card, DataTable, Empty, Stat, fmt } from "./ui";
 import { ForecastChart, HBars, ScoreHistogram } from "./charts";
 import { TextFindings } from "./textFindings";
 import { GraphFindings } from "./graphFindings";
+import { VisionFindings } from "./visionFindings";
 
 // Phase 5: the training approval (the user picks the models), the live training panel and the results.
 // Every number shown here comes from the server (model_candidates / workflow events); nothing is estimated in the UI.
@@ -491,6 +492,7 @@ export function TrainingResults({ run }) {
 
   if (report.training?.skipped) return <div className="info-box">ℹ Training skipped: {report.training.skipped}</div>;
   if (evaluation.graph?.task === "insights") return <GraphFindings graph={evaluation.graph} />;
+  if (evaluation.vision?.task === "explore") return <VisionFindings vision={evaluation.vision} />;
   if (!rows.length) return <Empty>No model has been trained in this run yet.</Empty>;
 
   return (
@@ -556,6 +558,7 @@ export function TrainingResults({ run }) {
       {anomaly && evaluation.anomaly && <AnomalyFindings result={evaluation.anomaly} labelled={evaluation.labelled} />}
       {evaluation.text && <TextFindings text={evaluation.text} />}
       {evaluation.graph && <GraphFindings graph={evaluation.graph} />}
+      {evaluation.vision && <VisionFindings vision={evaluation.vision} />}
 
       <Card
         title="Models"

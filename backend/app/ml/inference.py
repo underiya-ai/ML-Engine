@@ -179,6 +179,10 @@ def predict(bundle: dict, frame: pd.DataFrame) -> dict:
         from app.ml.nlp.bundle import require_models  # torch / spaCy only for text models
 
         require_models(bundle)
+    if bundle.get("vision"):
+        from app.ml.vision.bundle import require  # torch only for image models
+
+        require(bundle, frame)
     X, ignored = prepare_frame(bundle, frame)
     pipe, problem = bundle["pipeline"], bundle["problem_type"]
     if problem == "anomaly_detection":

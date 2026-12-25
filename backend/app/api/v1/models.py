@@ -1,4 +1,5 @@
 import io
+from pathlib import Path
 import uuid
 from typing import Annotated, Any, Literal
 
@@ -128,6 +129,35 @@ def forecast(model_id: uuid.UUID, body: ForecastRequest, caller: Predictor, db: 
              version: Annotated[int | None, Query(ge=1)] = None):
     """Forecasting models: the next `horizon` steps after the training data, with 80% / 95% intervals."""
     meta, result = registry.forecast(db, caller, model_id, version, body.horizon)
+    return {**meta, **result}
+
+
+@router.post("/{model_id}/predict-image")
+def predict_image(model_id: uuid.UUID, caller: Predictor, db: DbSession, files: list[UploadFile] = File(...),
+                  version: Annotated[int | None, Query(ge=1)] = None):
+    """Image models: up to N image files in, one prediction per file out (in the same order)."""
+    from app.ml.vision import images
+
+    settings = get_settings()
+    if len(files) > settings.image_predict_max_files:
+        raise BadRequest(f"At most {settings.image_predict_max_files} images per request", code="too_many_files")
+    max_bytes = settings.image_predict_max_mb * 1024 * 1024
+    blobs, names = [], []
+    for upload in files:
+        raw = upload.file.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise BadRequest(f"'{upload.filename}' is larger than {settings.image_predict_max_mb} MB",
+                             code="file_too_large")
+        try:
+            images.inspect(raw)                 # the same guards as the upload: pixel limit, full decode
+        except images.BadImage as exc:
+            raise BadRequest(f"'{upload.filename}': {exc}", code="invalid_image")
+        blobs.append(raw)
+        names.append(Path(upload.filename or "image").name[:200])
+    meta, result = registry.predict(db, caller, model_id, version, pd.DataFrame({"image": blobs}),
+                                    batch=len(blobs) > 1)
+    for name, row in zip(names, result["predictions"]):
+        row["file"] = name
     return {**meta, **result}
 
 

@@ -51,7 +51,7 @@ export default function Datasets() {
     <>
       <PageHeader
         title="Datasets"
-        subtitle="Start here: upload a CSV file. Then explore it in any section on the left. Your original file is never changed."
+        subtitle="Start here: upload a CSV file or a ZIP of images. Then explore it in any section on the left. Your original file is never changed."
       />
 
       {canWrite && (
@@ -70,20 +70,20 @@ export default function Datasets() {
             }}
             onClick={() => inputRef.current?.click()}
           >
-            <input ref={inputRef} type="file" accept=".csv" hidden onChange={(e) => onFiles(e.target.files)} />
+            <input ref={inputRef} type="file" accept=".csv,.zip" hidden onChange={(e) => onFiles(e.target.files)} />
             {upload.isPending ? (
               <Loader text="Uploading..." />
             ) : (
               <>
-                <strong>Drop a CSV file here</strong>
-                <span className="muted">or click to browse</span>
+                <strong>Drop a CSV file, or a ZIP of images, here</strong>
+                <span className="muted">or click to browse · images: one folder per class (cats/1.jpg, dogs/2.jpg), up to 500 MB</span>
               </>
             )}
           </div>
           <ErrorBox error={upload.error?.message} />
           {upload.isSuccess && (
             <div className="success-box">
-              ✔ Uploaded <strong>{upload.data.name}</strong> as v1 (encoding {upload.data.version.encoding}).{" "}
+              ✔ Uploaded <strong>{upload.data.name}</strong> as v1{upload.data.version.encoding ? ` (encoding ${upload.data.version.encoding})` : ` (${upload.data.rows} images)`}.{" "}
               <button className="link" onClick={() => navigate("/eda")}>
                 Open Automatic EDA →
               </button>

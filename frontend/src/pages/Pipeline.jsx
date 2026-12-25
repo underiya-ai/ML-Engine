@@ -76,6 +76,16 @@ const GRAPH_STEPS = [
   { id: "recommend", label: "Results", agents: ["recommendation", "final_report"], note: "Best model and the graph" },
 ];
 
+// Phase 7e: the Vision Lead Agent's steps (a ZIP of images)
+const VISION_STEPS = [
+  { id: "analyse", label: "Look at the images", agents: ["modality_router", "vision_profiler", "vision_problem"], note: "Classes, broken files, copies" },
+  { id: "review", label: "Your review", agents: ["approve_vision_review"], note: "Classify or explore, which classes" },
+  { id: "prep", label: "Prepare & features", agents: ["vision_prepare", "vision_features"], note: "Pretrained models read every image once" },
+  { id: "select", label: "Models / groups", agents: ["vision_model_selection", "approve_vision_training", "vision_explore", "approve_vision_clusters"], note: "You pick models or the grouping" },
+  { id: "train", label: "Training", agents: ["vision_training", "vision_evaluation", "vision_explore_output"], note: "Tested on hidden images" },
+  { id: "recommend", label: "Results", agents: ["recommendation", "final_report"], note: "Best model and its mistakes" },
+];
+
 const MODALITIES = [
   { id: "", label: "Auto-detect" },
   { id: "tabular", label: "Table (predict a column)" },
@@ -83,6 +93,7 @@ const MODALITIES = [
   { id: "anomaly", label: "Find unusual rows (anomalies)" },
   { id: "text", label: "Text (reviews, tickets, emails)" },
   { id: "graph", label: "Graph (links between things)" },
+  { id: "image", label: "Images (a ZIP of pictures)" },
 ];
 
 const modalityOf = (run) => run?.modality || run?.routing?.modality;
@@ -90,6 +101,7 @@ const isTimeSeries = (run) => modalityOf(run) === "time_series";
 const isAnomaly = (run) => modalityOf(run) === "anomaly";
 const isText = (run) => modalityOf(run) === "text";
 const isGraph = (run) => modalityOf(run) === "graph";
+const isVision = (run) => modalityOf(run) === "image";
 
 const ACTIVE = ["queued", "running"];
 
@@ -208,7 +220,7 @@ export default function Pipeline() {
   const data = run.data;
   const legacy = data?.type === "tabular_prep";
   const busy = start.isPending || decide.isPending || retry.isPending || cancel.isPending;
-  const steps = legacy ? LEGACY_STEPS : isTimeSeries(data) ? TS_STEPS : isAnomaly(data) ? AD_STEPS : isText(data) ? NLP_STEPS : isGraph(data) ? GRAPH_STEPS : ML_STEPS;
+  const steps = legacy ? LEGACY_STEPS : isTimeSeries(data) ? TS_STEPS : isAnomaly(data) ? AD_STEPS : isText(data) ? NLP_STEPS : isGraph(data) ? GRAPH_STEPS : isVision(data) ? VISION_STEPS : ML_STEPS;
   const index = data ? (legacy ? legacyStepIndex(data) : mlStepIndex(data, steps)) : -1;
   const current = busy ? (start.isPending ? 0 : index) : index;
   const working = busy || ACTIVE.includes(data?.status);

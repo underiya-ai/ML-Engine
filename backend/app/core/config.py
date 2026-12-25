@@ -74,6 +74,13 @@ class Settings(BaseSettings):
     nlp_embed_max_rows: int = 50_000    # above this, embedding models are left out by the rules
     nlp_setfit_max_rows: int = 20_000   # above this, the fine-tuned model is left out by the rules
     nlp_setfit_remote_max_rows: int = 100_000  # the same on a remote GPU (Phase 7R2)
+    # Phase 7e: image datasets (a ZIP with one folder per class)
+    image_zip_max_images: int = 20_000
+    image_zip_max_unzipped_mb: int = 2_048
+    image_zip_max_ratio: int = 100          # compressed -> unzipped, per file (zip bomb guard)
+    image_max_pixels: int = 25_000_000      # Pillow decompression bomb guard
+    image_predict_max_files: int = 10
+    image_predict_max_mb: int = 10
     graph_max_edges: int = 2_000_000     # a larger edge list stops at the graph review with a clear message
     graph_gnn_max_edges: int = 500_000   # above this, GNNs are left out by the rules (user may still pick them)
     graph_link_top_nodes: int = 1_000    # new-link suggestions are written for this many most active nodes

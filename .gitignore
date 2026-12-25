@@ -18,3 +18,5 @@ __pycache__/
 # IDE
 .vscode/
 .idea/
+# Windows service install (generated: WinSW exe, service XML, logs)
+deploy/windows/services/

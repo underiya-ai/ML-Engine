@@ -125,6 +125,23 @@ python -m scripts.import_legacy_uploads --email you@example.com
 
 Files are copied into your Default workspace. The originals stay where they are, and running the script again skips files it already imported.
 
+## Production on Windows (services, IIS, backups)
+
+For a server, run the API and the worker as Windows services behind IIS, and back up every night. In an elevated PowerShell:
+
+```powershell
+.\deploy\windows\install.ps1 -HttpPort 8080 -BackupDir D:\MLEngineBackups   # install
+.\deploy\windows\upgrade.ps1 -InstallRequirements                           # after git pull
+.\deploy\windows\restore.ps1 -Dest D:\MLEngineBackups -Verify               # check the newest backup
+.\deploy\windows\uninstall.ps1                                              # remove (data stays)
+```
+
+- The API (uvicorn) listens on 127.0.0.1 only. IIS serves the app and forwards `/api`.
+- Backups (database and files) are kept for 7 days.
+- Stopping the worker lets the running job finish its current step, and the job then continues later.
+
+Details, options and restore steps: [deploy/windows/README.md](deploy/windows/README.md).
+
 ## Data formats: what to upload
 
 Upload a **CSV** (up to 500 MB) or a **ZIP of images** (up to 2 GB). Datasets from Kaggle or anywhere else work as long as they fit one of these shapes. The ML Pipeline picks the agent from the data itself; you can always change it with **Data type**.

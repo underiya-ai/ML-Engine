@@ -69,7 +69,8 @@ export default function ProfileReport() {
 
       {url && !load.isPending && (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          <iframe title="Profile report" src={url} className="h-[80vh] w-full border-0" />
+          <iframe title="Profile report" src={url} sandbox="allow-scripts allow-popups"
+                  className="h-[80vh] w-full border-0" />
         </div>
       )}
     </>

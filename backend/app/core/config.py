@@ -1,5 +1,6 @@
 """App settings: read from .env and validated at startup."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -12,11 +13,20 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 PROJECT_DIR = BACKEND_DIR.parent
 
 
+def _env_files() -> tuple[Path, ...]:
+    """The repo .env files, then MLENGINE_ENV_FILE (production: a file outside the repo, ACL-locked)."""
+    files = [PROJECT_DIR / ".env", BACKEND_DIR / ".env"]
+    extra = os.environ.get("MLENGINE_ENV_FILE")
+    if extra:
+        files.append(Path(extra))
+    return tuple(files)
+
+
 class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         # Later files override earlier ones
-        env_file=(PROJECT_DIR / ".env", BACKEND_DIR / ".env"),
+        env_file=_env_files(),
         # utf-8-sig: a .env written by PowerShell with a BOM is still read correctly
         env_file_encoding="utf-8-sig",
         extra="ignore",

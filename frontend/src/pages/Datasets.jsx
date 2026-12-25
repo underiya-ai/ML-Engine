@@ -76,7 +76,7 @@ export default function Datasets() {
             ) : (
               <>
                 <strong>Drop a CSV file, or a ZIP of images, here</strong>
-                <span className="muted">or click to browse · images: one folder per class (cats/1.jpg, dogs/2.jpg), up to 500 MB</span>
+                <span className="muted">or click to browse · CSV up to 500 MB · images: a ZIP up to 2 GB with one folder per class (cats/1.jpg), train/val/test folders or a labels CSV</span>
               </>
             )}
           </div>

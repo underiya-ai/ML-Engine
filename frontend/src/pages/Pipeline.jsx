@@ -79,7 +79,7 @@ const GRAPH_STEPS = [
 // Phase 7e: the Vision Lead Agent's steps (a ZIP of images)
 const VISION_STEPS = [
   { id: "analyse", label: "Look at the images", agents: ["modality_router", "vision_profiler", "vision_problem"], note: "Classes, broken files, copies" },
-  { id: "review", label: "Your review", agents: ["approve_vision_review"], note: "Classify or explore, which classes" },
+  { id: "review", label: "Your review", agents: ["approve_vision_review", "approve_vision_prepare"], note: "Classes, then copies, sizes and the test split" },
   { id: "prep", label: "Prepare & features", agents: ["vision_prepare", "vision_features"], note: "Pretrained models read every image once" },
   { id: "select", label: "Models / groups", agents: ["vision_model_selection", "approve_vision_training", "vision_explore", "approve_vision_clusters"], note: "You pick models or the grouping" },
   { id: "train", label: "Training", agents: ["vision_training", "vision_evaluation", "vision_explore_output"], note: "Tested on hidden images" },

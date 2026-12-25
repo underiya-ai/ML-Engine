@@ -1,6 +1,7 @@
 """
 Vision Profiler (rules): what the image dataset holds. Classes and their sizes, broken files,
-exact duplicates (and the dangerous kind: one picture under two labels), tiny images, sizes.
+exact duplicates (and the dangerous kind: one picture under two labels), tiny images, sizes; and
+(Phase 7e3) the upload's splits, augmented copies and images large enough to shrink.
 """
 
 from app.agents.base import AgentSpec
@@ -26,6 +27,8 @@ def analyze(state) -> dict:
     if not len(classes):
         examples = {"(no label)": [int(i) for i in usable.index[:EXAMPLES_PER_CLASS * 2]]}
     sizes = {k: int(usable[k].median()) if len(usable) else None for k in ("width", "height")}
+    longest = usable[["width", "height"]].max(axis=1).fillna(0)
+    large = longest > context.LARGE_SIDE
     return {
         "images": int(len(frame)), "usable": int(len(usable)), "broken": int(broken.sum()),
         "broken_examples": [{"row": int(i), "name": str(frame.at[i, "original_name"]),
@@ -35,6 +38,12 @@ def analyze(state) -> dict:
         "exact_duplicates": int(dup.sum()), "conflicting_duplicates": conflicting, "small_images": small,
         "median_size": sizes, "formats": {str(k): int(v) for k, v in usable["format"].value_counts().items()},
         "examples": examples, "installed": {k: pretrained.available(k) for k in pretrained.BACKBONES},
+        # Phase 7e3: what the upload's layout said, and images worth shrinking
+        "splits": {str(k): int(v) for k, v in usable["split"].dropna().value_counts().items()},
+        "augmented": int(usable["augmented"].sum()),
+        "augmented_examples": [int(i) for i in usable.index[usable["augmented"]][:EXAMPLES_PER_CLASS * 2]],
+        "large_images": int(large.sum()), "large_mb": round(float(usable.loc[large, "bytes"].sum()) / 2 ** 20, 1),
+        "largest_side": int(longest.max()) if len(usable) else None,
     }
 
 

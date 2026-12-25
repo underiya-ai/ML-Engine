@@ -50,8 +50,11 @@ def _events(state, step: str):
 
 def _data(state) -> VT.VisionTrainingData:
     frame = context.load_prepared(state)
+    mask = None
+    if context.prepare_plan(state)["test_split"] == "dataset" and "split" in frame.columns:
+        mask = (frame["split"].astype("string") == "test").fillna(False).to_numpy()
     return VT.make_data(frame, target="label", groups=context.load_groups(state), root=context.storage_root(),
-                        seed=seed_for(state.workflow_id))
+                        seed=seed_for(state.workflow_id), test_mask=mask)
 
 
 def _trainer(state, data, plan: TrainingPlan, on_result=lambda r: None, step: str = "vision_training"):

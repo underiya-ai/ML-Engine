@@ -76,7 +76,8 @@ class Settings(BaseSettings):
     nlp_setfit_remote_max_rows: int = 100_000  # the same on a remote GPU (Phase 7R2)
     # Phase 7e: image datasets (a ZIP with one folder per class)
     image_zip_max_images: int = 20_000
-    image_zip_max_unzipped_mb: int = 2_048
+    image_zip_max_upload_mb: int = 2_048      # an image ZIP may be bigger than a CSV (Phase 7e3)
+    image_zip_max_unzipped_mb: int = 3_072
     image_zip_max_ratio: int = 100          # compressed -> unzipped, per file (zip bomb guard)
     image_max_pixels: int = 25_000_000      # Pillow decompression bomb guard
     image_predict_max_files: int = 10

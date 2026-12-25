@@ -94,8 +94,10 @@ def _holdout(y: np.ndarray, groups: np.ndarray, seed: int, test_size: float) -> 
 
 
 def make_data(frame: pd.DataFrame, *, target: str, groups: np.ndarray, root: Path, seed: int,
-              test_size: float = TEST_SIZE) -> VisionTrainingData:
-    """frame: the prepared manifest (image = storage key, absolute paths are built from root)."""
+              test_size: float = TEST_SIZE, test_mask: np.ndarray | None = None) -> VisionTrainingData:
+    """frame: the prepared manifest (image = storage key, absolute paths are built from root).
+    test_mask (Phase 7e3): the dataset's own test images are the hidden test; a training image in
+    the same duplicate group as a test image is dropped (the test never changes)."""
     notes: list[str] = []
     labels = frame[target].astype(str)
     counts = labels.value_counts()
@@ -105,13 +107,28 @@ def make_data(frame: pd.DataFrame, *, target: str, groups: np.ndarray, root: Pat
         notes.append(f"{len(rare)} class(es) with fewer than {MIN_PER_CLASS} images were left out: "
                      + ", ".join(map(str, rare[:5])))
     frame, labels, groups = frame[keep], labels[keep], groups[keep.to_numpy()]
+    if test_mask is not None:
+        test_mask = np.asarray(test_mask, dtype=bool)[keep.to_numpy()]
     classes = sorted(labels.unique().tolist())
     if len(classes) < 2:
         raise ValueError(f"At least two classes with {MIN_PER_CLASS} or more images each are needed")
     if len(frame) < MIN_IMAGES:
         raise ValueError(f"At least {MIN_IMAGES} labelled images are needed, found {len(frame)}")
     y = labels.map({c: i for i, c in enumerate(classes)}).astype(int).to_numpy()
-    train, test = _holdout(y, groups, seed, test_size)
+    if test_mask is None:
+        train, test = _holdout(y, groups, seed, test_size)
+    else:
+        test = np.flatnonzero(test_mask)
+        near_test = np.isin(groups, groups[test]) & ~test_mask
+        train = np.flatnonzero(~test_mask & ~near_test)
+        if near_test.any():
+            notes.append(f"{int(near_test.sum())} training image(s) look like a test image and were left out")
+        if not len(test) or not len(train):
+            raise ValueError("The dataset's own test split leaves nothing to train or to test on")
+        missing = sorted(set(classes) - {classes[i] for i in y[train]})
+        if missing:
+            raise ValueError("No training image is left for: " + ", ".join(missing[:5]))
+        notes.append(f"Hidden test = the dataset's own test split ({len(test):,} images)")
     paths = np.array([str(root / key) for key in frame["image"]])
     rows = frame.index.to_numpy()
     X = lambda idx: pd.DataFrame({vision_models.IMAGE_COLUMN: paths[idx]})  # noqa: E731

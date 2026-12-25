@@ -3,6 +3,8 @@ Vision approval gates. Same contract as the other gates: approve, approve with e
 an edit passes the same rules as an agent's plan.
 
     vision_review         task, classes to keep, backbones, drop duplicates
+    vision_prepare_plan   augmented copies, shrinking large images, which images are the hidden
+                          test (the platform's own split or the dataset's test folder; Phase 7e3)
     vision_training_plan  models, metric, time budget, hyperparameters (Phase 7H), and where the
                           fine-tuned models run (Kaggle GPU only, with consent; Phase 7e2)
     vision_clusters       number of groups, their names, share of odd images (explore only)
@@ -20,10 +22,12 @@ from app.services.remote_gpu import access as remote_access
 
 GATE_NODES = {
     "vision_review": "approve_vision_review",
+    "vision_prepare_plan": "approve_vision_prepare",
     "vision_training_plan": "approve_vision_training",
     "vision_clusters": "approve_vision_clusters",
 }
-PLAN_AGENT = {"vision_review": "vision_problem", "vision_training_plan": "vision_model_selection",
+PLAN_AGENT = {"vision_review": "vision_problem", "vision_prepare_plan": "vision_profiler",
+              "vision_training_plan": "vision_model_selection",
               "vision_clusters": "vision_explore"}
 TASKS = ("classification", "explore")
 MAX_NAME = 60
@@ -92,6 +96,95 @@ def validate_review(state, edits: dict | None) -> tuple[dict, list[dict]]:
     if not isinstance(plan["drop_duplicates"], bool):
         errors.append({"column": "drop_duplicates", "reason": "must be true or false"})
     plan.update(classes=classes, backbones=backbones)
+    return plan, errors
+
+
+# --- preparation (Phase 7e3) ------------------------------------------------------------
+
+MAX_SIDES = (256, 4096)
+TEST_SPLITS = ("own", "dataset")
+
+
+def _prepare_counts(state) -> dict:
+    """Per class: images in the dataset's test split, and the others (augmented ones counted apart)."""
+    review = context.choice(state)
+    frame = context.load_manifest(state)
+    frame = frame[~frame["broken"].fillna(False).astype(bool)]
+    if review["task"] == "classification":
+        frame = frame[frame["label"].astype("string").isin(review["classes"])]
+    test = frame["split"].astype("string") == "test"
+    out = {"test": int(test.sum()), "augmented_in_test": int((test & frame["augmented"]).sum()), "classes": {}}
+    for name in review.get("classes") or []:
+        mine = frame["label"].astype("string") == name
+        out["classes"][name] = {"test": int((mine & test).sum()), "train": int((mine & ~test & ~frame["augmented"]).sum()),
+                                "train_augmented": int((mine & ~test & frame["augmented"]).sum())}
+    return out
+
+
+def _dataset_test_reason(state, counts: dict) -> str | None:
+    """Why the dataset's own test folder cannot be the hidden test (None = it can)."""
+    if context.choice(state)["task"] != "classification":
+        return "only for classification"
+    if not counts["test"]:
+        return "the upload has no test folder or test split"
+    for name, c in counts["classes"].items():
+        if not c["test"]:
+            return f"class '{name}' has no image in the dataset's test split"
+        if c["train"] + c["train_augmented"] < context.MIN_PER_CLASS:
+            return f"class '{name}' has fewer than {context.MIN_PER_CLASS} images outside the test split"
+    return None
+
+
+def proposed_prepare(state) -> dict:
+    evidence = _evidence(state, "vision_profiler")
+    return {"drop_augmented": bool(evidence.get("augmented")),
+            "max_side": context.LARGE_SIDE if evidence.get("large_images") else None, "test_split": "own"}
+
+
+def prepare_payload(state) -> dict:
+    evidence = _evidence(state, "vision_profiler")
+    counts = _prepare_counts(state)
+    reason = _dataset_test_reason(state, counts)
+    return {"message": "Check how the images are prepared before the models see them",
+            "facts": {k: evidence.get(k) for k in ("images", "usable", "augmented", "splits", "large_images",
+                                                   "large_mb", "largest_side", "median_size")},
+            "augmented_examples": evidence.get("augmented_examples", []), "counts": counts,
+            "test_options": [{"value": "own", "disabled": False, "reason": None},
+                             {"value": "dataset", "disabled": reason is not None, "reason": reason}],
+            "max_side_range": list(MAX_SIDES), "large_side": context.LARGE_SIDE,
+            "source": context.image_source(state),
+            "agent_reason": "Rules: augmented copies are dropped so no copy sits on both sides of the split; "
+                            "images over 1,024 px are shrunk (the models look at 224 px); the platform makes "
+                            "its own hidden test split by duplicate group."}
+
+
+def validate_prepare(state, edits: dict | None) -> tuple[dict, list[dict]]:
+    keys = ("drop_augmented", "max_side", "test_split")
+    plan = {**proposed_prepare(state), **{k: v for k, v in (edits or {}).items() if k in keys}}
+    errors = []
+    if not isinstance(plan["drop_augmented"], bool):
+        errors.append({"column": "drop_augmented", "reason": "must be true or false"})
+    side = plan["max_side"]
+    if side is not None and not (isinstance(side, int) and not isinstance(side, bool)
+                                 and MAX_SIDES[0] <= side <= MAX_SIDES[1]):
+        errors.append({"column": "max_side", "reason": f"must be empty (keep sizes) or {MAX_SIDES[0]}-{MAX_SIDES[1]} px"})
+    if plan["test_split"] not in TEST_SPLITS:
+        errors.append({"column": "test_split", "reason": f"must be one of {list(TEST_SPLITS)}"})
+        return plan, errors
+    counts = _prepare_counts(state)
+    if plan["test_split"] == "dataset":
+        reason = _dataset_test_reason(state, counts)
+        if reason:
+            errors.append({"column": "test_split", "reason": f"the dataset's test split cannot be used: {reason}"})
+    augmented = _evidence(state, "vision_profiler").get("augmented") or 0
+    if plan["drop_augmented"] is False and augmented:
+        if plan["test_split"] != "dataset":
+            errors.append({"column": "drop_augmented", "reason": "augmented copies would sit on both sides of the "
+                                                                "platform's split and inflate the score; drop them "
+                                                                "or use the dataset's own test split"})
+        elif counts["augmented_in_test"]:
+            errors.append({"column": "drop_augmented", "reason": f"{counts['augmented_in_test']} augmented image(s) "
+                                                                "are in the dataset's test split; drop them"})
     return plan, errors
 
 
@@ -220,6 +313,7 @@ def validate_clusters(state, edits: dict | None) -> tuple[dict, list[dict]]:
 
 _KINDS = {
     "vision_review": (vision_problem.proposed, review_payload, validate_review),
+    "vision_prepare_plan": (proposed_prepare, prepare_payload, validate_prepare),
     "vision_training_plan": (proposed_training, training_payload, validate_training),
     "vision_clusters": (proposed_clusters, clusters_payload, validate_clusters),
 }

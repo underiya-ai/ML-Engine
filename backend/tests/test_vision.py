@@ -296,6 +296,11 @@ def test_classification_from_class_folders_to_predict_image(client, register, ti
     error = _decide(client, alice, snap, expect=400, plan={"classes": ["red", "tiny"]})
     assert any(d["column"] == "tiny" for d in error["error"]["details"])
     snap = _decide(client, alice, snap)
+    prep = snap["interrupt"]                                             # Phase 7e3: the preparation plan
+    assert prep["kind"] == "vision_prepare_plan"
+    assert prep["proposed"] == {"drop_augmented": False, "max_side": None, "test_split": "own"}
+    assert next(o for o in prep["test_options"] if o["value"] == "dataset")["disabled"]
+    snap = _decide(client, alice, snap)
 
     plan = snap["interrupt"]
     assert plan["kind"] == "vision_training_plan" and plan["features"]["images"] == 14 * 3 - 1
@@ -350,6 +355,8 @@ def test_images_without_labels_become_groups_and_odd_images(client, register, ti
     review = snap["interrupt"]
     assert review["proposed"]["task"] == "explore"
     assert next(t for t in review["tasks"] if t["task"] == "classification")["disabled"]
+    snap = _decide(client, alice, snap)
+    assert snap["interrupt"]["kind"] == "vision_prepare_plan"
     snap = _decide(client, alice, snap)
     clusters = snap["interrupt"]
     assert clusters["kind"] == "vision_clusters" and clusters["suggested_k"] in [r["k"] for r in clusters["scan"]]

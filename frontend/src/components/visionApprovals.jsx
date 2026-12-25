@@ -203,6 +203,96 @@ export function VisionReviewEditor({ payload, decide, footer }) {
   );
 }
 
+// Phase 7e3: how the images are prepared (augmented copies, shrinking, which images are the hidden test)
+const SIDES = [null, 512, 768, 1024, 2048];
+
+export function VisionPrepareEditor({ payload, decide, footer }) {
+  const proposed = payload.proposed || {};
+  const [plan, setPlan] = useState(proposed);
+  useEffect(() => setPlan(payload.proposed || {}), [payload]);
+  const set = (patch) => setPlan({ ...plan, ...patch });
+  const facts = payload.facts || {};
+  const splits = facts.splits || {};
+  const edits = changes(plan, proposed);
+  const dataset = (payload.test_options || []).find((o) => o.value === "dataset") || {};
+  const keepAugmentedRisky = facts.augmented > 0 && !plan.drop_augmented && plan.test_split !== "dataset";
+
+  return (
+    <Card
+      title="Images: preparation plan"
+      subtitle="How the images are cleaned before the models see them. The uploaded ZIP and version 1 never change; the result is a new version."
+      className="approval-card"
+    >
+      <Source payload={payload} />
+      <div className="stat-strip">
+        <span><strong>{facts.usable?.toLocaleString()}</strong> usable images</span>
+        {Object.keys(splits).length > 0 && (
+          <span>
+            dataset splits:{" "}
+            <strong>{Object.entries(splits).map(([k, v]) => `${k} ${v.toLocaleString()}`).join(" · ")}</strong>
+          </span>
+        )}
+        <span className={facts.augmented ? "text-warning" : ""}><strong>{facts.augmented || 0}</strong> augmented copies</span>
+        <span><strong>{facts.large_images || 0}</strong> over {payload.large_side} px{facts.largest_side ? ` (largest ${facts.largest_side} px)` : ""}</span>
+      </div>
+
+      <h3>Augmented copies</h3>
+      {facts.augmented ? (
+        <>
+          <p className="muted m-0 text-sm">
+            These were marked as augmented (rotated, cropped or recoloured copies) by the upload&apos;s CSV or their file names.
+            Copies of one picture on both sides of the split make the score look better than it is.
+          </p>
+          <ThumbRow source={payload.source} rows={payload.augmented_examples} size={56} />
+          <label className="mt-2 flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={!!plan.drop_augmented} onChange={(e) => set({ drop_augmented: e.target.checked })} />
+            Drop the {facts.augmented.toLocaleString()} augmented copies <span className="muted text-xs">· recommended; fine-tuning makes its own variations</span>
+          </label>
+          {keepAugmentedRisky && <div className="text-warning text-xs">▲ Keeping them is only allowed with the dataset&apos;s own test split.</div>}
+        </>
+      ) : (
+        <p className="muted m-0 text-sm">None found.</p>
+      )}
+
+      <h3>Shrink large images</h3>
+      <label className="field max-w-sm">
+        <span>Longest side at most</span>
+        <select value={plan.max_side ?? ""} onChange={(e) => set({ max_side: e.target.value ? Number(e.target.value) : null })}>
+          {SIDES.map((v) => (
+            <option key={v ?? "off"} value={v ?? ""}>
+              {v ? `${v} px` : "keep the sizes"}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="muted m-0 text-xs">
+        The models look at 224 px, so this changes nothing for them and saves space and time
+        {facts.large_images ? ` (${facts.large_images.toLocaleString()} images, ${facts.large_mb} MB today)` : ""}.
+      </p>
+
+      <h3>Hidden test images</h3>
+      <div className="choice-grid">
+        <label className={`choice ${plan.test_split === "own" ? "choice-on" : ""}`}>
+          <input type="radio" name="vision-test" checked={plan.test_split === "own"} onChange={() => set({ test_split: "own" })} />
+          <strong>The platform&apos;s own split</strong>
+          <span className="muted text-xs">20% of the images, by duplicate group: copies never sit on both sides</span>
+        </label>
+        <label className={`choice ${plan.test_split === "dataset" ? "choice-on" : ""} ${dataset.disabled ? "opacity-50" : ""}`}>
+          <input type="radio" name="vision-test" disabled={dataset.disabled} checked={plan.test_split === "dataset"} onChange={() => set({ test_split: "dataset" })} />
+          <strong>The dataset&apos;s own test split</strong>
+          <span className="muted text-xs">{dataset.disabled ? dataset.reason : `${(splits.test || 0).toLocaleString()} images; training images that look like a test image are left out`}</span>
+        </label>
+      </div>
+
+      {footer(
+        Object.keys(edits).length ? "Approve with my changes" : "Approve",
+        () => decide({ action: "approve", ...(Object.keys(edits).length ? { plan: edits } : {}) }),
+        `${plan.drop_augmented ? "drop augmented" : "keep augmented"} · ${plan.max_side ? `max ${plan.max_side} px` : "sizes kept"} · test: ${plan.test_split === "dataset" ? "dataset" : "own split"}`,
+      )}
+    </Card>
+  );
+}
+
 export function VisionTrainingEditor({ payload, decide, footer }) {
   const options = payload.model_options || [];
   const [hp, setHp] = useHyperparams(payload);

@@ -1,6 +1,7 @@
 """Dataset upload / delete / preview, on tenant-scoped storage and versions."""
 
 import logging
+import re
 import uuid
 from pathlib import Path
 from typing import BinaryIO
@@ -66,7 +67,9 @@ def upload(
     is_zip = Path(display_name).suffix.lower() == ".zip"
     key = f"{prefix}/{ORIGINAL_ZIP if is_zip else ORIGINAL_FILE}"
 
-    stats = storage.save_stream(key, stream, get_settings().max_upload_mb * 1024 * 1024)
+    settings = get_settings()
+    limit_mb = settings.image_zip_max_upload_mb if is_zip else settings.max_upload_mb   # Phase 7e3: bigger image ZIPs
+    stats = storage.save_stream(key, stream, limit_mb * 1024 * 1024)
     uploaded_bytes = stats.size
 
     images_report = None
@@ -171,8 +174,10 @@ def image_path(dataset: Dataset, version: DatasetVersion, row: int) -> Path:
     if not 0 <= row < table.num_rows:
         raise NotFound("Image")
     key = str(table.column("image")[row].as_py() or "")
-    prefix = dataset_prefix(dataset.organization_id, dataset.workspace_id, dataset.id) + f"/{image_zip.IMAGES_FOLDER}/"
-    if not key.startswith(prefix) or ".." in key:      # only this dataset's own images, never another file
+    prefix = re.escape(dataset_prefix(dataset.organization_id, dataset.workspace_id, dataset.id))
+    folder = re.escape(image_zip.IMAGES_FOLDER)
+    # only this dataset's own images: the upload's, or a run's resized copies (Phase 7e3), never another file
+    if not re.fullmatch(rf"{prefix}/(workflows/[0-9a-f-]{{36}}/)?{folder}/[0-9]+\.[a-z]+", key) or ".." in key:
         raise NotFound("Image")
     file = get_storage().path(key)
     if not file.is_file():

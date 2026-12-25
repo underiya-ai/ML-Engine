@@ -18,6 +18,8 @@ FEATURES = "vision_features"          # artifacts entry without "path": never re
 SOURCE_ROW = "source_row"             # row of the run's input manifest (thumbnails use it)
 MIN_PER_CLASS = 5
 SMALL_SIDE = 32
+LARGE_SIDE = 1024                     # Phase 7e3: longer than this, the prepare plan suggests shrinking
+PREPARE_DEFAULTS = {"drop_augmented": False, "max_side": None, "test_split": "own"}
 
 
 def _approved(state, kind: str) -> dict:
@@ -35,6 +37,12 @@ def training_plan(state) -> dict:
     return _approved(state, "vision_training_plan")
 
 
+def prepare_plan(state) -> dict:
+    """The approved image preparation (Phase 7e3); a run started before it keeps the old behaviour."""
+    approved = state.approved.get("vision_prepare_plan")
+    return {**PREPARE_DEFAULTS, **(approved["actions"] if approved else {})}
+
+
 def n_jobs() -> int:
     return int(os.environ.get("AML_WORKER_CPUS") or max(1, (os.cpu_count() or 2) - 1))
 
@@ -47,6 +55,11 @@ def load_manifest(state) -> pd.DataFrame:
     frame = read_table(state.file_path, encoding=state.file_encoding)
     if "image" not in frame.columns or "sha256" not in frame.columns:
         raise ValueError("This dataset is not an image dataset (upload a ZIP of images)")
+    if "split" not in frame.columns:          # uploaded before Phase 7e3
+        frame["split"] = None
+    if "augmented" not in frame.columns:
+        frame["augmented"] = False
+    frame["augmented"] = frame["augmented"].fillna(False).astype(bool)
     return frame
 
 

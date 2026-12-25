@@ -2,6 +2,7 @@
 Vision (Images) Lead Agent (LangGraph subgraph).
 
 START → vision_profiler → vision_problem → approve_vision_review (⏸ task, classes, backbones, duplicates)
+      → approve_vision_prepare (⏸ augmented copies, shrink large images, hidden test split; Phase 7e3)
       → vision_prepare (new version "images_prepared") → vision_features (embeddings, duplicate groups)
       ├─ classification: vision_model_selection → approve_vision_training (⏸) → vision_training
       │                  → vision_evaluation → recommendation → END
@@ -65,7 +66,7 @@ def build_vision_graph():
     for name in SPECS:
         graph.add_node(name, agent_node(name))
     graph.add_node(GATE_NODES["vision_review"], approval_gates.gate_node("vision_review", after_review))
-    for kind in ("vision_training_plan", "vision_clusters"):
+    for kind in ("vision_prepare_plan", "vision_training_plan", "vision_clusters"):
         graph.add_node(GATE_NODES[kind], approval_gates.gate_node(kind))
     graph.add_node("vision_prepare", executor.vision_prepare)
     graph.add_node("vision_features", executor.vision_features)
@@ -76,8 +77,12 @@ def build_vision_graph():
 
     graph.add_edge(START, "vision_profiler")
     graph.add_edge("vision_profiler", "vision_problem")
-    for kind, plan_node, after in (("vision_review", "vision_problem", "vision_prepare"),
-                                   ("vision_training_plan", "vision_model_selection", "vision_training"),
+    graph.add_conditional_edges(GATE_NODES["vision_review"], _after_gate("vision_review", GATE_NODES["vision_prepare_plan"]),
+                                [GATE_NODES["vision_prepare_plan"], END])
+    graph.add_edge("vision_problem", GATE_NODES["vision_review"])
+    graph.add_conditional_edges(GATE_NODES["vision_prepare_plan"], _after_gate("vision_prepare_plan", "vision_prepare"),
+                                ["vision_prepare", END])
+    for kind, plan_node, after in (("vision_training_plan", "vision_model_selection", "vision_training"),
                                    ("vision_clusters", "vision_explore", "vision_explore_output")):
         graph.add_edge(plan_node, GATE_NODES[kind])
         graph.add_conditional_edges(GATE_NODES[kind], _after_gate(kind, after), [after, END])

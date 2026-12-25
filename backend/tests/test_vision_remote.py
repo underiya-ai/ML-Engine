@@ -179,6 +179,7 @@ def test_api_fine_tuned_on_kaggle_while_frozen_trains_here(client, register, tin
              for i in range(12)}
     _, snap = _start(client, alice, make_zip(files))
     snap = _decide(client, alice, snap, plan={"backbones": ["resnet18"]})
+    snap = _decide(client, alice, snap)                                  # the preparation plan as proposed
     plan = snap["interrupt"]
     assert plan["kind"] == "vision_training_plan"
     assert plan["remote"]["capable"] == [TUNED] and plan["remote"]["workspace_enabled"] is False

@@ -13,7 +13,7 @@ APPROVAL_KINDS = ("review", "cleaning_plan", "encoding_plan", "scaling_plan", "t
                   "anomaly_review", "anomaly_prep_plan", "anomaly_training_plan", "anomaly_threshold",
                   "nlp_review", "nlp_prep_plan", "nlp_labeling", "nlp_training_plan", "nlp_topics",
                   "graph_review", "graph_prep_plan", "graph_training_plan", "graph_communities",
-                  "vision_review", "vision_training_plan", "vision_clusters")
+                  "vision_review", "vision_prepare_plan", "vision_training_plan", "vision_clusters")
 APPROVAL_STATUSES = ("pending", "approved", "rejected", "cancelled", "expired")
 
 

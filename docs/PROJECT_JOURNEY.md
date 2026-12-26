@@ -425,3 +425,4 @@ Tests alag temporary database pe chalte the; normal tareeke se chalane pe ye mil
 - 27 Dec 2026 (Cleaning): cleaning approval pe har fill/outlier/skewness step mein "drop the column" option. Column ke baaki steps apne aap hat jaate hain; target pe drop refuse.
 - 27 Dec 2026 (Encoding + Scaling): encoding aur scaling approval pe "drop" (sirf user chun sakta hai, target pe refuse; scaling pe sirf dataset ke apne columns). Column files, features aur training se bahar.
 - 27 Dec 2026 (UI): purana logo hi rakha (halka saaf), wordmark mein "ML" thoda mota. Training approval ab workspace ka abhi ka Remote GPU switch dikhata hai (pehle gate khulte waqt ki value).
+- 27 Dec 2026 (README): README ab tasveer-pehle: 3 Mermaid diagram (flow, approve loop, training kahan chalti hai), 8 asli screenshots (demo account, public Titanic + synthetic sales data, docs/images). Lambi details docs/SETUP.md, docs/USER_GUIDE.md, docs/API.md mein shift (kuch delete nahi hua).

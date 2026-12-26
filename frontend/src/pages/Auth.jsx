@@ -16,7 +16,7 @@ function AuthShell({ title, subtitle, children, footer }) {
             <div>
               <Wordmark className="text-[28px]" />
             </div>
-            <div className="muted text-sm">Upload data, let AI agents build a model, approve each step.</div>
+            <div className="muted text-sm">Data in, models out</div>
           </div>
         </div>
         <div className="card overflow-hidden">

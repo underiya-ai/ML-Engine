@@ -49,7 +49,7 @@ const GROUPS = [
     title: "Use your model",
     items: [
       { to: "/models", label: "Models", hint: "Predict, deploy & API keys", icon: "cube" },
-      { to: "/accounts", label: "Free GPU", hint: "Connect your Kaggle account", icon: "chip" },
+      { to: "/compute", label: "Compute", hint: "Your computer & Kaggle", icon: "chip" },
       { to: "/team", label: "Team & usage", hint: "Invite people, see limits", icon: "users" },
     ],
   },
@@ -94,7 +94,8 @@ export default function App() {
           <Route path="/pipeline" element={<Pipeline />} />
           <Route path="/approvals" element={<Approvals />} />
           <Route path="/models" element={<Models />} />
-          <Route path="/accounts" element={<Accounts />} />
+          <Route path="/compute" element={<Accounts />} />
+          <Route path="/accounts" element={<Navigate to="/compute" replace />} />
           <Route path="/team" element={<Team />} />
           <Route path="/admin" element={<RequirePlatformAdmin><Admin /></RequirePlatformAdmin>} />
         </Route>
@@ -178,12 +179,15 @@ function Layout() {
   const toggleRemote = async () => {
     const on = !workspace.remote_compute;
     const question = on
-      ? "Allow Remote GPU in this workspace?\n\nMembers may then train graph neural networks on Kaggle's free GPU with their OWN Kaggle accounts. The training part of the data (never the test part) is uploaded to a private dataset in that person's account and deleted after the run. Each run still needs the approver's explicit consent."
+      ? "Allow Remote GPU in this workspace?\n\nMembers may then train away from this server: on their OWN computer (the ML Engine runner) or on their OWN Kaggle account (CPU, or the free GPU). Only the training part of the data (never the test part) leaves; on Kaggle it goes to a private dataset in that person's account and is deleted after the run. Each Kaggle run still needs the approver's explicit consent."
       : "Turn Remote GPU off? Training steps that have not started yet will not use Kaggle.";
     if (!window.confirm(question)) return;
     try {
       await api.updateWorkspace(workspace.id, { remote_compute: on });
       await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+      // An open training approval shows the switch too: refresh it now, not at the next poll
+      queryClient.invalidateQueries({ queryKey: ["workflow"] });
+      queryClient.invalidateQueries({ queryKey: ["approval"] });
     } catch (e) {
       window.alert(e.message);
     }

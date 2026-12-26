@@ -20,6 +20,7 @@ request instead (tests, quick demos).
 """
 
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -34,6 +35,7 @@ from app.jobs import events, queue, signals
 from app.models import AgentRun, ApprovalRequest, Dataset, DatasetVersion, Job, Notification, Workflow
 from app.repositories.tenant import TenantContext, WorkflowRepository
 from app.services import audit, usage, versions
+from app.services.remote_gpu import access as remote_access
 from app.services.storage import dataset_prefix, get_storage
 from app.workflows.runtime import get_graph
 from app.agents.approval_gates import GATE_NODES
@@ -222,7 +224,12 @@ def _sync_status(workflow: Workflow) -> None:
 
 def output_versions(db: Session, workflow: Workflow) -> dict[str, DatasetVersion]:
     rows = db.scalars(select(DatasetVersion).where(DatasetVersion.created_by_workflow_id == workflow.id)).all()
-    return {v.label: v for v in rows}
+    found = {v.label: v for v in rows}
+    for stage, version_id in (workflow.reused_versions or {}).items():
+        version = db.get(DatasetVersion, uuid.UUID(version_id))
+        if version is not None and version.dataset_id == workflow.dataset_id and stage not in found:
+            found[stage] = version
+    return found
 
 
 def _register_outputs(db: Session, workflow: Workflow) -> None:
@@ -242,6 +249,9 @@ def _register_outputs(db: Session, workflow: Workflow) -> None:
             db, dataset_id=workflow.dataset_id, parent=parent, path=Path(path), label=stage,
             workflow_id=workflow.id, user_id=workflow.created_by,
         )
+        if parent.created_by_workflow_id != workflow.id:      # the same data as an earlier run: reused
+            workflow.reused_versions = {**(workflow.reused_versions or {}), stage: str(parent.id)}
+            continue
         audit.record(db, "dataset.version_created", organization_id=workflow.organization_id,
                      resource_type="dataset", resource_id=workflow.dataset_id,
                      details={"version": parent.version, "label": stage, "workflow_id": str(workflow.id)})
@@ -633,7 +643,8 @@ def snapshot(db: Session, workflow: Workflow) -> dict:
         "completed_at": workflow.completed_at,
         # Only while the run really waits: after a decision the checkpoint still holds the old
         # question until the worker resumes the graph, and it must not be offered again
-        "interrupt": interrupts[0] if interrupts and workflow.status == "awaiting_approval" else None,
+        "interrupt": remote_access.live_payload(db, workflow.workspace_id, interrupts[0])
+        if interrupts and workflow.status == "awaiting_approval" else None,
         "approval_id": approval.id if approval else None,
         "retry_count": workflow.retry_count or 0,
         "can_retry": workflow.status == "failed",

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { HyperparamPanel, SourceBadge, useHyperparams, withHyperparams } from "./hyperparams";
+import { RemoteCell, RemoteHeader, RemoteNotes, useRemoteChoice } from "./remoteChoice";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useCan } from "../hooks";
@@ -43,16 +44,31 @@ function useTicker(active) {
   }, [active]);
 }
 
+// Phase 10: a tabular search on the approver's own computer (model_candidates.details.away)
+const AWAY_PHASE = { waiting: "Waiting for your computer", running: "Searching on your computer" };
+
 function StatusCell({ row }) {
   const progress = row.details?.remote?.progress;
+  const away = row.details?.away;
+  const cpu = row.details?.remote?.where === "kaggle_cpu";
+  if (row.status === "training" && away?.where === "local" && away.phase !== "done") {
+    return (
+      <div className="flex flex-col gap-1">
+        <span className="gpu-live" title="The hyperparameter search runs on the approver's own computer (ML Engine runner).">
+          <span className="live-dot" /> {AWAY_PHASE[away.phase] || "Your computer"}
+        </span>
+        {away.since && <span className="text-xs text-ink-2">{elapsed(away.since)}</span>}
+      </div>
+    );
+  }
   if (row.status === "training" && progress) {
     return (
       <div className="flex flex-col gap-1">
-        <span className="gpu-live" title="Running on the approver's Kaggle GPU. The status is checked every few seconds.">
-          <span className="live-dot" /> Training on Kaggle GPU
+        <span className="gpu-live" title={`Running on the approver's Kaggle ${cpu ? "CPU" : "GPU"}. The status is checked every few seconds.`}>
+          <span className="live-dot" /> {cpu ? "Searching on Kaggle CPU" : "Training on Kaggle GPU"}
         </span>
         <span className="text-xs text-ink-2">
-          {GPU_PHASE[progress.phase] || progress.phase}
+          {cpu && progress.phase === "running" ? "Searching on Kaggle CPU" : cpu && progress.phase === "starting" ? "Starting a CPU run" : cpu && progress.phase === "downloading" ? "Downloading the results" : GPU_PHASE[progress.phase] || progress.phase}
           {progress.since ? ` · ${elapsed(progress.since)}` : ""}
         </span>
         {progress.started_at && progress.phase !== "starting" && (
@@ -87,6 +103,7 @@ export function TrainingEditor({ payload, decide, footer }) {
   const [folds, setFolds] = useState(payload.cv_folds);
   const [features, setFeatures] = useState(() => new Set(payload.features || []));
   const [exclude, setExclude] = useState(() => new Set(payload.exclude_columns || []));
+  const choice = useRemoteChoice(payload, models);
 
   useEffect(() => {
     setModels(new Set(payload.models || []));
@@ -112,7 +129,8 @@ export function TrainingEditor({ payload, decide, footer }) {
   if (!sameSet(features, payload.features || [])) edits.features = [...features];
   if (!sameSet(exclude, payload.exclude_columns || [])) edits.exclude_columns = [...exclude];
   Object.assign(edits, withHyperparams({}, hp, models));
-  const changed = Object.keys(edits);
+  if (choice.away.length) Object.assign(edits, choice.plan);
+  const changed = Object.keys(edits).filter((k) => k !== "remote_consent");
 
   const chosen = options.filter((o) => models.has(o.algorithm));
   const risky = chosen.filter((o) => o.warning);
@@ -164,6 +182,7 @@ export function TrainingEditor({ payload, decide, footer }) {
               <th>Model</th>
               <th>Suggested</th>
               <th>Est. time (1 CV pass)</th>
+              <RemoteHeader choice={choice} />
               <th>Why</th>
             </tr>
           </thead>
@@ -184,6 +203,7 @@ export function TrainingEditor({ payload, decide, footer }) {
                 </td>
                 <td>{o.suggested ? <Badge tone="aqua">yes</Badge> : <Badge tone="amber">no</Badge>}</td>
                 <td>{seconds(o.estimate_seconds)}</td>
+                <RemoteCell choice={choice} model={o} models={models} />
                 <td className="muted text-sm">
                   {o.agent_reason || o.reasons?.join("; ") || "-"}
                   {o.warning && <div className="text-warning">▲ {o.warning}</div>}
@@ -193,6 +213,7 @@ export function TrainingEditor({ payload, decide, footer }) {
           </tbody>
         </table>
       </div>
+      <RemoteNotes choice={choice} what="this dataset" />
       <HyperparamPanel options={options} models={models} value={hp} onChange={setHp} />
       {risky.length > 0 && (
         <div className="info-box">
@@ -299,7 +320,7 @@ export function TrainingEditor({ payload, decide, footer }) {
       {footer(
         changed.length ? "Approve with my changes & train" : "Approve & train",
         () => decide({ action: "approve", ...(changed.length ? { plan: edits } : {}) }),
-        `${chosen.length} model(s) · ${budget} min budget${changed.length ? ` · you changed: ${changed.join(", ")}` : ""}`
+        `${chosen.length} model(s) · ${budget} min budget${choice.summary}${changed.length ? ` · you changed: ${changed.join(", ")}` : ""}`
       )}
     </Card>
   );
@@ -440,6 +461,16 @@ export function Leaderboard({ rows, live, runId }) {
                   {r.params?.where === "kaggle" && (
                     <div title="Trained on the approver's Kaggle GPU; every score here was computed on this server, on data Kaggle never saw">
                       <Badge tone="violet">Kaggle GPU{r.params.device && r.params.device !== "unknown" ? ` · ${r.params.device}` : ""} · re-scored here</Badge>
+                    </div>
+                  )}
+                  {r.details?.away?.where === "local" && (
+                    <div title="The hyperparameter search ran on the approver's own computer; this server checked the settings, fitted the model and computed the holdout score">
+                      <Badge tone="violet">Searched on your computer · scored here</Badge>
+                    </div>
+                  )}
+                  {r.details?.remote?.where === "kaggle_cpu" && (
+                    <div title="The hyperparameter search ran on the approver's Kaggle CPU; this server checked the settings, fitted the model and computed the holdout score">
+                      <Badge tone="violet">Searched on Kaggle CPU · scored here</Badge>
                     </div>
                   )}
                   {r.reason && <div className="muted text-xs">{r.reason}</div>}

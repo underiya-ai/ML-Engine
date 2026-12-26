@@ -152,6 +152,11 @@ export const api = {
   connectKaggle: (body) => request("/me/connections/kaggle", json("PUT", body)),
   checkKaggle: () => request("/me/connections/kaggle/check", { method: "POST" }),
   disconnectKaggle: () => request("/me/connections/kaggle", { method: "DELETE" }),
+  // Phase 10: your own computers that run hyperparameter searches
+  runners: () => request("/runners"),
+  createRunner: (name) => request("/runners", json("POST", { name })),
+  deleteRunner: (id) => request(`/runners/${id}`, { method: "DELETE" }),
+  downloadRunner: () => downloadFile("/runners/download", "MLEngineRunner.zip"),
 
   // datasets
   listDatasets: () => request("/datasets?limit=200"),

@@ -11,6 +11,7 @@ the saved model file, and permutation importance for the best model.
 
 import os
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.agents.base import step_run
+from app.agents.tabular import away as away_search
 from app.agents.tabular import training_support as support
 from app.core.config import get_settings
 from app.db.session import get_sessionmaker
@@ -100,12 +102,31 @@ def training(state) -> dict:
         cap = get_settings().training_budget_cap_seconds
         if cap:
             budget = min(budget, cap)
-        trainer = Trainer(data, pre, TrainingPlan(todo, metric, plan["cv_folds"], budget, plan.get("hyperparams") or {}), _n_jobs(),
-                          on_event=lambda message, level="info", data=None: events.emit_for(
-                              state, message, step="training", level=level, data=data),
-                          on_result=on_result,
-                          should_stop=lambda: signals.stop_reason(state.workflow_id))
-        results = trainer.run() if todo else {}
+        # Phase 10: models the approver sent to their own computer or Kaggle CPU search there, at the same time
+        here, local, kaggle = away_search.split(plan, todo)
+        away = away_search.Away(state, data, plan, metric, budget, on_result, _upsert)
+        task_id = away.start_local(local) if local else None
+        pool = ThreadPoolExecutor(max_workers=1) if kaggle else None
+        kaggle_run = pool.submit(away.run_kaggle, kaggle) if pool else None
+        try:
+            trainer = Trainer(data, pre, TrainingPlan(here, metric, plan["cv_folds"], budget, plan.get("hyperparams") or {}), _n_jobs(),
+                              on_event=lambda message, level="info", data=None: events.emit_for(
+                                  state, message, step="training", level=level, data=data),
+                              on_result=on_result,
+                              should_stop=lambda: signals.stop_reason(state.workflow_id))
+            results = dict(trainer.run()) if here else {}
+            if task_id:
+                away.wait_local(task_id, local)
+            if kaggle_run:
+                kaggle_run.result()
+        except BaseException:
+            if task_id and signals.stop_reason(state.workflow_id) == "cancel":
+                away.cancel_local(task_id)        # the user pressed Stop: tell their computer too
+            raise
+        finally:
+            if pool:
+                pool.shutdown(wait=True)
+        results.update({m: None for m in local + kaggle})
 
         rows = candidates(state)
         summary = {
@@ -166,8 +187,8 @@ def evaluation(state) -> dict:
                                 "holdout": {k: v for k, v in report.items() if not isinstance(v, (dict, list))}})
         _track(state, data, metric, tracked)
         importance = ml_eval.importance(best_pipe, data, metric) if best_pipe is not None else []
-        if importance:
-            _upsert(state, trained[0].algorithm, details={"importance": importance})
+        if importance:  # merged: the details may also say where the search ran (Phase 10)
+            _upsert(state, trained[0].algorithm, details={**(trained[0].details or {}), "importance": importance})
         summary = {"metric": metric, "lower_is_better": metric in M.LOWER_IS_BETTER,
                    "problem_type": data.problem_type, "leaderboard": leaderboard,
                    "best": leaderboard[0]["algorithm"] if leaderboard else None, "importance": importance,

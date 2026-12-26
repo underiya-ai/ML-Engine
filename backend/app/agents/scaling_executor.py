@@ -50,6 +50,11 @@ def scaling_executor_node(state: MLState) -> dict:
         if method == "keep":
             continue
 
+        if method == "drop":            # removed by the user at the scaling approval
+            df = df.drop(columns=[column])
+            changes.append({"column": column, "method": "drop"})
+            continue
+
         scaler_class = SCALERS.get(method)
 
         if scaler_class is None:

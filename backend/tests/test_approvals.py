@@ -4,6 +4,7 @@ go through the platform rules, reject = cancelled, retry from checkpoint, stale 
 """
 
 import dataclasses
+import json
 import io
 from datetime import datetime, timedelta, timezone
 
@@ -256,3 +257,79 @@ def test_approvals_are_tenant_isolated(client, register):
     assert client.get("/api/v1/approvals", headers=bob.headers()).json()["total"] == 0
     assert client.post(f"/api/v1/workflows/{snap['id']}/cancel", headers=bob.headers()).status_code == 404
     assert client.post(f"/api/v1/workflows/{snap['id']}/retry", headers=bob.headers()).status_code == 404
+
+
+def test_a_column_can_be_dropped_instead_of_cleaned(client, register):
+    alice = register()
+    _, snap = _start_and_review(client, alice)
+    steps = _approval(client, alice, snap["approval_id"])["payload"]["steps"]
+    age = next(i for i, s in enumerate(steps) if s["column"] == "Age" and s["action"] == "fill_missing")
+    assert "drop_column" in steps[age]["options"]
+
+    snap = _decide(client, alice, snap["approval_id"], plan={"steps": [{"index": age, "method": "drop_column"}]})
+    record = _approval(client, alice, _approval_id_of(client, alice, snap["id"], "cleaning_plan"))
+    age_actions = [a for a in record["decision"]["actions"] if a.get("column") == "Age"]
+    assert age_actions == [{**age_actions[0], "action": "drop_column"}]     # one drop, no other Age step left
+    cleaned = client.get(f"/api/v1/workflows/{snap['id']}/artifacts/cleaned", headers=alice.headers())
+    assert "Age" not in pd.read_csv(io.StringIO(cleaned.text)).columns
+
+    snap = approve_plans(client, alice, snap)
+    assert snap["status"] == "completed", snap["error"]               # training runs without the column
+
+
+def _approval_id_of(client, user, workflow_id, kind):
+    items = client.get("/api/v1/approvals?status=all", headers=user.headers()).json()["items"]
+    return next(a["id"] for a in items if a["kind"] == kind and a["workflow_id"] == workflow_id)
+
+
+def test_a_categorical_column_can_be_dropped_at_encoding(client, register):
+    alice = register()
+    _, snap = _start_and_review(client, alice)
+    snap = _decide(client, alice, snap["approval_id"])                       # cleaning as proposed
+    payload = _approval(client, alice, snap["approval_id"])["payload"]
+    column = next(a["column"] for a in payload["actions"] if a["column"] in ("Ticket", "Cabin", "Embarked"))
+    assert all("drop" in a["options"] for a in payload["actions"])
+
+    bad = _decide(client, alice, snap["approval_id"], expect=400,
+                  plan={"actions": [{"column": "Survived", "method": "drop"}]})
+    assert bad["error"]["code"] == "invalid_plan"                            # the target stays
+
+    encoding_id = snap["approval_id"]
+    snap = _decide(client, alice, encoding_id, plan={"actions": [{"column": column, "method": "drop"}]})
+    decision = _approval(client, alice, encoding_id)["decision"]["actions"]
+    assert [a["method"] for a in decision if a["column"] == column] == ["drop"]
+    encoded = pd.read_csv(io.StringIO(
+        client.get(f"/api/v1/workflows/{snap['id']}/artifacts/encoded", headers=alice.headers()).text))
+    assert not any(c == column or c.startswith(f"{column}_") for c in encoded.columns)
+
+    snap = approve_plans(client, alice, snap)
+    assert snap["status"] == "completed", snap["error"]
+    with get_sessionmaker()() as db:                                         # not a training feature
+        workflow = db.get(Workflow, snap["id"])
+        state = workflow_service._state(workflow)
+        values = workflow_service._merged(state)
+    from types import SimpleNamespace
+    from app.ml.data import feature_columns
+    frame = pd.DataFrame(columns=["Pclass", "Sex", column, "Survived"])
+    fake = SimpleNamespace(review=values.get("review"), approved=values.get("approved") or {}, target_column="Survived")
+    assert column not in feature_columns(fake, frame) and "Sex" in feature_columns(fake, frame)
+
+
+def test_a_numeric_column_can_be_dropped_at_scaling(client, register):
+    alice = register()
+    _, snap = _start_and_review(client, alice)
+    snap = _decide(client, alice, snap["approval_id"])                       # cleaning
+    snap = _decide(client, alice, snap["approval_id"])                       # encoding
+    payload = _approval(client, alice, snap["approval_id"])["payload"]
+    options = {a["column"]: a["options"] for a in payload["actions"]}
+    assert "drop" in options["Fare"]
+    made = [c for c in options if "_" in c and c.split("_")[0] in ("Sex", "Embarked")]
+    assert all("drop" not in options[c] for c in made)                      # encoder-made columns: no drop
+
+    scaling_id = snap["approval_id"]
+    snap = _decide(client, alice, scaling_id, plan={"actions": [{"column": "Fare", "method": "drop"}]})
+    scaled = pd.read_csv(io.StringIO(
+        client.get(f"/api/v1/workflows/{snap['id']}/artifacts/scaled", headers=alice.headers()).text))
+    assert "Fare" not in scaled.columns and "Age" in scaled.columns
+    snap = approve_plans(client, alice, snap)
+    assert snap["status"] == "completed", snap["error"]

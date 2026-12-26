@@ -127,7 +127,7 @@ def kernel_push(api, username, args) -> dict:
     ref = f"{username}/{args['slug']}"
     (folder / "kernel-metadata.json").write_text(json.dumps({
         "id": ref, "title": args["title"], "code_file": args["code_file"], "language": "python",
-        "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_tpu": False,
+        "kernel_type": "script", "is_private": True, "enable_gpu": bool(args.get("gpu", True)), "enable_tpu": False,
         "enable_internet": bool(args.get("internet", False)),
         "dataset_sources": args.get("datasets", []), "competition_sources": [], "kernel_sources": [],
         "model_sources": []}), encoding="utf-8")

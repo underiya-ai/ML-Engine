@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useCan } from "../hooks";
+import { RunnersCard } from "../components/runners";
 import { Badge, Card, ErrorBox, Loader, PageHeader, Stat } from "../components/ui";
 
 // Phase 7R: the user's own Kaggle account, for free GPU training. The token goes to our server
@@ -21,15 +22,16 @@ export default function Accounts() {
   return (
     <>
       <PageHeader
-        title="Connected accounts"
-        subtitle="Train big models on a free GPU with your own Kaggle account. Your token stays on this server, encrypted, and is never shown again."
+        title="Compute"
+        subtitle="Where training can run besides this server: your own computer, and your own Kaggle account (free GPU and CPU). Test data never leaves this server."
       />
+      <RunnersCard canAdd={canConnect} />
       {list.isLoading && <Loader />}
       <ErrorBox error={list.error?.message} />
       {kaggle && (
         <Card
-          title="Kaggle GPU"
-          subtitle="Free NVIDIA T4 GPU time from Kaggle (about 30 hours a week). Each person connects their own account."
+          title="Kaggle"
+          subtitle="Free NVIDIA T4 GPU time from Kaggle (about 30 hours a week), and Kaggle CPU for tabular searches. Each person connects their own account; the token stays on this server, encrypted, and is never shown again."
           actions={kaggle.connected ? <Badge tone="aqua">✔ Connected</Badge> : <Badge>Not connected</Badge>}
         >
           {kaggle.connected ? (
@@ -68,9 +70,9 @@ export default function Accounts() {
       <Card title="How it works">
         <ol className="steps-list">
           <li>An admin turns on <strong>Remote GPU</strong> for the workspace (under the workspace name in the sidebar).</li>
-          <li>On the training step of a graph pipeline, choose <strong>Kaggle GPU</strong> for a neural network and tick the consent box.</li>
-          <li>Only the training part of the data goes to a <strong>private</strong> Kaggle dataset; node names become row numbers. The test data never leaves this server.</li>
-          <li>Kaggle trains on its GPU; the model comes back and is <strong>scored here</strong>, on data Kaggle never saw. Then the dataset and the notebook are deleted from your account.</li>
+          <li>On a training approval, pick <strong>Run on</strong> for a model: <strong>My computer</strong> or <strong>Kaggle CPU</strong> for tabular models, <strong>Kaggle GPU</strong> for neural networks, fine-tuned text and image models. Kaggle needs the consent tick.</li>
+          <li>Only the training part of the data leaves this server (to your computer, or a <strong>private</strong> Kaggle dataset). The test data never does.</li>
+          <li>Tabular: only the chosen settings and their cross-validated scores come back. This server checks every setting, fits the final model and <strong>scores it here</strong>. Neural networks: the trained weights come back and are scored here. Kaggle datasets and notebooks are deleted afterwards.</li>
         </ol>
       </Card>
     </>

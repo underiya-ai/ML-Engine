@@ -220,6 +220,8 @@
   .graph-legend i { @apply mr-1 inline-block h-2.5 w-2.5 rounded-full align-middle; }
   .row-disabled td { @apply text-slate-400 line-through; }
   .row-disabled td:first-child { @apply no-underline; }
+  .row-dropped td { @apply bg-berry/5; }
+  .row-dropped td:first-child { box-shadow: inset 3px 0 0 var(--color-berry); }
   .nav-dot { @apply size-2.5 flex-none rounded-full bg-berry; }
   .nav-count { @apply rounded-full bg-sun px-1.5 text-[11px] font-semibold text-slate-900; }
   .approval-actions { @apply mt-3.5 flex items-center justify-between; }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { LogoMark } from "../components/Logo";
+import { LogoMark, Wordmark } from "../components/Logo";
 import { AccentBar, Loader } from "../components/ui";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { acceptInvite, login, register, resetPassword } from "../auth";
@@ -13,10 +13,10 @@ function AuthShell({ title, subtitle, children, footer }) {
         <div className="mb-6 flex flex-col items-center gap-3 text-center">
           <LogoMark size={56} />
           <div>
-            <div className="text-2xl font-semibold tracking-tight text-ink">
-              ML <span className="text-brand-500">Engine</span>
+            <div>
+              <Wordmark className="text-[28px]" />
             </div>
-            <div className="muted text-sm">Upload data, let AI agents build a model, approve each step.</div>
+            <div className="muted text-sm">Data in, models out</div>
           </div>
         </div>
         <div className="card overflow-hidden">

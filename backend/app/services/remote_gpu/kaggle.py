@@ -124,12 +124,12 @@ class KaggleProvider:
         return "pending"
 
     def submit(self, creds: Credentials, folder: Path, slug: str, code_file: str, datasets: list[str],
-               timeout_seconds: int, internet: bool = False) -> Submission:
+               timeout_seconds: int, internet: bool = False, gpu: bool = True) -> Submission:
         if not SLUG.match(slug):
             raise RemoteError("invalid", f"bad run name {slug!r}")
         r = self._call(creds, "kernel_push", folder=str(folder), slug=slug, title=_title(slug), code_file=code_file,
-                       datasets=datasets, timeout_seconds=timeout_seconds, internet=bool(internet),
-                       accelerator=get_settings().kaggle_accelerator)
+                       datasets=datasets, timeout_seconds=timeout_seconds, internet=bool(internet), gpu=bool(gpu),
+                       accelerator=get_settings().kaggle_accelerator if gpu else None)
         return Submission(kernel_ref=kernel_ref(r.get("ref"), r.get("own_ref")), url=r.get("url"),
                           extra={"version": r.get("version")})
 

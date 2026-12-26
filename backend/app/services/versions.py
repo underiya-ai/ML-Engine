@@ -64,6 +64,27 @@ def create_original(
     return DatasetVersionRepository(db, ctx).add(version)
 
 
+MAX_LINEAGE = 100
+
+
+def _same_output(db: Session, dataset_id: uuid.UUID, parent: DatasetVersion, label: str, stats):
+    """An existing version with this stage's exact bytes, made from the run's input or from one of
+    its ancestors (a run on "Latest" starts from an earlier run's output), or None."""
+    lineage, current = [], parent
+    while current is not None and len(lineage) < MAX_LINEAGE:
+        lineage.append(current.id)
+        current = db.get(DatasetVersion, current.parent_version_id) if current.parent_version_id else None
+    candidates = db.scalars(select(DatasetVersion).where(
+        DatasetVersion.dataset_id == dataset_id, DatasetVersion.label == label,
+        DatasetVersion.sha256 == stats.sha256, DatasetVersion.size_bytes == stats.size)
+        .order_by(DatasetVersion.version)).all()
+    for version in candidates:
+        related = version.id in lineage or version.parent_version_id in lineage
+        if related and get_storage().path(version.storage_key).is_file():
+            return version
+    return None
+
+
 def register_output(
     db: Session,
     *,
@@ -74,12 +95,18 @@ def register_output(
     workflow_id: uuid.UUID,
     user_id: uuid.UUID | None,
 ) -> DatasetVersion:
-    """Output file of a pipeline stage -> a new version (the file stays where it is)."""
+    """Output file of a pipeline stage -> a new version (the file stays where it is).
+
+    A run that produces the same data again (same stage, same parent version, same bytes) gets
+    the existing version back instead of a copy, so repeated runs do not pile up versions."""
 
     dataset = db.scalar(select(Dataset).where(Dataset.id == dataset_id).with_for_update())
+    stats = file_stats(path)
+    same = _same_output(db, dataset.id, parent, label, stats)
+    if same is not None:
+        return same
     number = dataset.latest_version + 1
 
-    stats = file_stats(path)
     if is_parquet(path):
         rows, columns, schema = parquet_shape_and_schema(path)
         fmt, encoding = "parquet", None

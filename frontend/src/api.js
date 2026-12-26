@@ -89,6 +89,21 @@ function query(params) {
   return entries.length ? `?${new URLSearchParams(entries)}` : "";
 }
 
+// Big datasets are analysed by a worker (Phase 9): the profile says "running" until it is done
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const POLL_MS = 2000;
+const POLL_LIMIT_MS = 60 * 60 * 1000;
+
+async function untilComputed(call) {
+  const started = Date.now();
+  for (;;) {
+    const profile = await call();
+    if (profile?.status !== "running") return profile;
+    if (Date.now() - started > POLL_LIMIT_MS) throw new ApiError(504, "profile_slow", "The analysis is taking very long; try again later");
+    await sleep(POLL_MS);
+  }
+}
+
 const json = (method, body) => ({
   method,
   headers: { "Content-Type": "application/json" },
@@ -107,6 +122,22 @@ async function downloadFile(path, filename) {
 export const api = {
   // auth
   register: (body) => request("/auth/register", json("POST", body)),
+  authConfig: () => request("/auth/config"),
+  forgotPassword: (email) => request("/auth/forgot-password", json("POST", { email })),
+  resetPassword: (token, password) => request("/auth/reset-password", json("POST", { token, password })),
+  inviteInfo: (token) => request(`/auth/invites/${encodeURIComponent(token)}`),
+  acceptInvite: (body) => request("/auth/invites/accept", json("POST", body)),
+
+  // Phase 9: usage and limits of the active organization; the platform admin's pages
+  usage: () => request("/usage"),
+  adminAccounts: (status) => request(`/admin/accounts${query({ status })}`),
+  approveAccount: (id) => request(`/admin/accounts/${id}/approve`, { method: "POST" }),
+  rejectAccount: (id) => request(`/admin/accounts/${id}/reject`, { method: "POST" }),
+  systemStatus: () => request("/admin/system"),
+  invites: (orgId) => request(`/organizations/${orgId}/invites`),
+  invite: (orgId, body) => request(`/organizations/${orgId}/invites`, json("POST", body)),
+  cancelInvite: (orgId, id) => request(`/organizations/${orgId}/invites/${id}`, { method: "DELETE" }),
+  members: (orgId) => request(`/organizations/${orgId}/members`),
   login: (body) => request("/auth/login", json("POST", body)),
   logout: () => request("/auth/logout", { method: "POST" }),
   me: () => request("/auth/me"),
@@ -138,12 +169,24 @@ export const api = {
   compareVersions: (id, a, b) => request(`/datasets/${id}/versions/compare?a=${a}&b=${b}`),
 
   // saved profiles (computed once per version, then served from the database)
-  eda: (id, version, target) => request(`/datasets/${id}/profile${query({ version, target })}`),
-  quality: (id, version, target) => request(`/datasets/${id}/quality${query({ version, target })}`),
+  eda: (id, version, target) => untilComputed(() => request(`/datasets/${id}/profile${query({ version, target })}`)),
+  quality: (id, version, target) => untilComputed(() => request(`/datasets/${id}/quality${query({ version, target })}`)),
   insights: (id, version) => request(`/datasets/${id}/insights${query({ version })}`, { method: "POST" }),
-  refreshProfile: (id, version, kind, target) =>
-    request(`/datasets/${id}/versions/${version}/refresh`, json("POST", { kind, target: target || null })),
-  reportHtml: async (id, version) => (await raw(`/datasets/${id}/report${query({ version })}`)).text(),
+  refreshProfile: async (id, version, kind, target) => {
+    const first = await request(`/datasets/${id}/versions/${version}/refresh`, json("POST", { kind, target: target || null }));
+    if (first?.status !== "running") return first;
+    const read = kind === "quality" ? "quality" : "profile";
+    return untilComputed(() => request(`/datasets/${id}/${read}${query({ version, target })}`));
+  },
+  reportHtml: async (id, version) => {
+    const started = Date.now();
+    for (;;) {
+      const response = await raw(`/datasets/${id}/report${query({ version })}`);
+      if (response.status !== 202) return response.text();
+      if (Date.now() - started > POLL_LIMIT_MS) throw new ApiError(504, "profile_slow", "The report is taking very long; try again later");
+      await sleep(POLL_MS);
+    }
+  },
 
   // workflows
   // target_column: optional; omit it to let the problem identification agent propose one
@@ -184,6 +227,7 @@ export const api = {
   setStage: (id, version, stage) => request(`/models/${id}/versions/${version}/stage`, json("POST", { stage })),
   modelCard: (id, version) => request(`/models/${id}/versions/${version}/card`),
   modelUsage: (id) => request(`/models/${id}/usage`),
+  modelDrift: (id, params) => request(`/models/${id}/drift${query(params)}`),
   downloadModelVersion: (id, version, filename) => downloadFile(`/models/${id}/versions/${version}/download`, filename),
   forecast: (id, version, horizon) => request(`/models/${id}/forecast${query({ version })}`, json("POST", { horizon })),
   predict: (id, version, records) => request(`/models/${id}/predict${query({ version })}`, json("POST", { records })),

@@ -359,3 +359,40 @@ export function ScoreHistogram({ histogram, threshold, height = 220 }) {
     </>
   );
 }
+
+// Phase 9 drift: the training data is context (gray), the new data is the one colored series.
+// Bars are shares of each data set, so sets of different sizes compare directly.
+export function DriftBars({ data, height = 200 }) {
+  return (
+    <>
+      <ResponsiveContainer width="100%" height={height}>
+        <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} barGap={2} barCategoryGap="18%">
+          <CartesianGrid vertical={false} stroke={GRID} />
+          <XAxis dataKey="label" {...axisProps} interval="preserveStartEnd" minTickGap={24} />
+          <YAxis {...axisProps} axisLine={false} width={44} tickFormatter={(v) => `${Math.round(v * 100)}%`} />
+          <Tooltip
+            cursor={{ fill: "rgba(37,125,224,0.08)" }}
+            content={
+              <ChartTooltip
+                render={(d) => (
+                  <>
+                    <strong>{d.label}</strong>
+                    <span>Training data: {(d.reference * 100).toFixed(1)}%</span>
+                    <span>New data: {(d.current * 100).toFixed(1)}%</span>
+                  </>
+                )}
+              />
+            }
+          />
+          <Bar dataKey="reference" name="Training data" fill={CONTEXT} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+          <Bar dataKey="current" name="New data" fill={SERIES} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+        </BarChart>
+      </ResponsiveContainer>
+      <div className="chart-legend">
+        <span><i style={{ background: CONTEXT }} /> Training data</span>
+        <span><i style={{ background: SERIES }} /> New data</span>
+        <span className="muted">Share of rows in each data set</span>
+      </div>
+    </>
+  );
+}

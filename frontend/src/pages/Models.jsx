@@ -6,6 +6,7 @@ import { useCan } from "../hooks";
 import { Badge, Card, DataTable, Empty, ErrorBox, JsonView, Loader, PageHeader, Stat, Tabs, fmt } from "../components/ui";
 import { ForecastChart } from "../components/charts";
 import { ApiSnippets, inputKind } from "../components/modelApi";
+import { DriftReport } from "../components/drift";
 
 const STAGE_TONE = { production: "aqua", staging: "blue", none: "neutral", archived: "amber" };
 const score = (v) => (v == null ? "-" : Number(v).toFixed(4));
@@ -207,6 +208,7 @@ function VersionPanel({ modelId, version }) {
           { id: "try", label: forecasting ? "Forecast" : "Try it" },
           ...(forecasting || image ? [] : [{ id: "batch", label: "Batch CSV" }]),
           { id: "card", label: "Model card" },
+          ...(forecasting || image || c.problem_type?.startsWith("graph_") ? [] : [{ id: "drift", label: "Drift" }]),
           { id: "api", label: "Use from code" },
         ]}
         active={tab}
@@ -229,6 +231,7 @@ function VersionPanel({ modelId, version }) {
         ))}
       {tab === "batch" && <BatchPredict modelId={modelId} version={version} card={c} />}
       {tab === "card" && <ModelCard card={c} />}
+      {tab === "drift" && <DriftReport modelId={modelId} version={version} />}
       {tab === "api" && <UseFromCode modelId={modelId} card={c} />}
     </Card>
   );

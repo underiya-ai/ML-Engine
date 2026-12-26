@@ -10,7 +10,9 @@ from app.db.base import Base, IdMixin, TimestampMixin
 
 
 JOB_STATUSES = ("queued", "running", "succeeded", "failed", "cancelled")
-JOB_KINDS = ("workflow_run",)
+JOB_KINDS = ("workflow_run", "profile")
+# remote: jobs that only wait for a remote GPU (Kaggle); a light worker takes them (Phase 9)
+JOB_QUEUES = ("default", "remote")
 EVENT_LEVELS = ("info", "progress", "warning", "error")
 
 
@@ -25,6 +27,7 @@ class Job(IdMixin, TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint(f"status IN {JOB_STATUSES}", name="status_valid"),
         CheckConstraint("kind IN (" + ", ".join(f"'{k}'" for k in JOB_KINDS) + ")", name="kind_valid"),
+        CheckConstraint(f"queue IN {JOB_QUEUES}", name="queue_valid"),
         Index("ix_jobs_queue", "status", "run_after", "created_at"),
         # One active job per workflow: two workers never run the same graph thread
         Index("uq_jobs_one_active_per_workflow", "workflow_id", unique=True,
@@ -37,6 +40,9 @@ class Job(IdMixin, TimestampMixin, Base):
     workflow_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("workflows.id", ondelete="CASCADE"),
                                                           index=True)
     kind: Mapped[str] = mapped_column(String(40))
+    queue: Mapped[str] = mapped_column(String(20), default="default", server_default="default")
+    # Lower runs first: quick profile jobs go before long training jobs
+    priority: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
     payload: Mapped[dict] = mapped_column(JSONB, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="queued")
 
@@ -68,3 +74,15 @@ class WorkflowEvent(Base):
     step: Mapped[str | None] = mapped_column(String(80))
     message: Mapped[str] = mapped_column(Text)
     data: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class WorkerHeartbeat(Base):
+    """One row per running worker process, refreshed every few seconds (System page)."""
+
+    __tablename__ = "worker_heartbeats"
+
+    worker_id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    queue: Mapped[str] = mapped_column(String(20))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)

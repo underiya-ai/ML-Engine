@@ -15,7 +15,7 @@ from app.core.errors import BadRequest, Forbidden, Unauthorized
 from app.core.permissions import has_permission
 from app.models import MODEL_STAGES
 from app.repositories.tenant import TenantContext
-from app.services import api_keys, model_api, registry, tracking
+from app.services import api_keys, model_api, registry, tracking, usage
 
 
 router = APIRouter(prefix="/models", tags=["Models"])
@@ -67,6 +67,7 @@ def predict_caller(
             raise Unauthorized("Invalid, expired or revoked API key")
         if not api_keys.allows_model(key, model_id):
             raise Forbidden("This API key is for another model")
+        usage.check_api_key(db, key)
         return registry.Caller(key.organization_id, key.workspace_id, "api_key", api_key_id=key.id)
     user = get_current_user(db, credentials)
     ctx = get_tenant_context(db, user, x_organization_id, x_workspace_id)
@@ -115,6 +116,19 @@ def get_model(model_id: uuid.UUID, ctx: Reader, db: DbSession):
 @router.get("/{model_id}/usage")
 def model_usage(model_id: uuid.UUID, ctx: Reader, db: DbSession):
     return registry.usage(db, ctx, model_id)
+
+
+@router.get("/{model_id}/drift")
+def model_drift(model_id: uuid.UUID, ctx: Reader, db: DbSession,
+                source: Annotated[Literal["dataset", "predictions"], Query()] = "dataset",
+                dataset_id: uuid.UUID | None = None, dataset_version: Annotated[int | None, Query(ge=1)] = None,
+                version: Annotated[int | None, Query(ge=1)] = None):
+    """Compare a dataset (or the rows sent to the model) with the model's training data."""
+    from app.services import monitoring
+    report = monitoring.drift_report(db, ctx, model_id, version=version, dataset_id=dataset_id,
+                                     dataset_version=dataset_version, use_samples=source == "predictions")
+    report["kept_prediction_rows"] = monitoring.sample_count(db, model_id)
+    return report
 
 
 @router.post("/{model_id}/versions/{version}/stage")

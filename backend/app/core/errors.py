@@ -27,8 +27,8 @@ class NotFound(AppError):
 
 
 class Forbidden(AppError):
-    def __init__(self, message: str = "You do not have permission to do this"):
-        super().__init__(403, "forbidden", message)
+    def __init__(self, message: str = "You do not have permission to do this", code: str = "forbidden"):
+        super().__init__(403, code, message)
 
 
 class Unauthorized(AppError):
@@ -46,6 +46,19 @@ class BadRequest(AppError):
         super().__init__(400, code, message, details)
 
 
+class TooManyRequests(AppError):
+    """429 with Retry-After: a usage limit (runs per day, API key calls per minute)."""
+
+    def __init__(self, message: str, code: str = "rate_limited", retry_after: int = 60, details=None):
+        super().__init__(429, code, message, details)
+        self.retry_after = max(1, int(retry_after))
+
+
+class QuotaExceeded(AppError):
+    def __init__(self, message: str, code: str = "storage_quota", details=None):
+        super().__init__(413, code, message, details)
+
+
 def _body(code: str, message: str, details=None) -> dict:
     error = {"code": code, "message": message, "request_id": request_id_var.get()}
     if details is not None:
@@ -58,6 +71,8 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def app_error(_: Request, exc: AppError):
         headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None
+        if getattr(exc, "retry_after", None):
+            headers = {"Retry-After": str(exc.retry_after)}
         return JSONResponse(_body(exc.code, exc.message, exc.details), status_code=exc.status_code, headers=headers)
 
     @app.exception_handler(HTTPException)

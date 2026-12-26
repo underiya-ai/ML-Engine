@@ -74,6 +74,26 @@ def check(production: bool, https: bool, migrations: bool = True) -> dict:
         warnings.append("No HTTPS certificate: logins travel in plain text. Use HTTP only for a local test")
     if production and not settings.rate_limit_enabled:
         warnings.append("RATE_LIMIT_ENABLED=false: the login endpoints are not rate limited")
+    # Phase 9: going live
+    if production and settings.signup_mode == "open":
+        warnings.append("SIGNUP_MODE=open: anyone can create an account and use this machine; "
+                        "use SIGNUP_MODE=approval (a platform admin approves new accounts)")
+    if not (settings.smtp_host and settings.smtp_from):
+        warnings.append("SMTP_HOST / SMTP_FROM are not set: password reset, invites and approval emails "
+                        "cannot be sent")
+    if production and "localhost" in settings.public_base_url:
+        warnings.append(f"PUBLIC_BASE_URL is {settings.public_base_url}: links in emails will not open for "
+                        f"other people; set it to the public address (https://...)")
+    if https and not settings.public_base_url.startswith("https://"):
+        errors.append("PUBLIC_BASE_URL must start with https:// behind HTTPS")
+    if production and settings.malware_scan != "required":
+        warnings.append(f"MALWARE_SCAN={settings.malware_scan}: uploads may be stored without a virus scan; "
+                        f"use MALWARE_SCAN=required")
+    if settings.malware_scan != "off":
+        from app.services import malware
+        if malware.defender_path() is None:
+            (errors if settings.malware_scan == "required" else warnings).append(
+                "Microsoft Defender (MpCmdRun.exe) was not found: uploads cannot be scanned")
     if not (settings.groq_api_key or settings.google_api_key):
         warnings.append("No LLM key (GROQ_API_KEY or GOOGLE_API_KEY): agents use their rule-based fallbacks")
 

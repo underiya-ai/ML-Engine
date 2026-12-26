@@ -34,7 +34,7 @@ def get_current_user(
         raise Unauthorized("Invalid or expired token")
 
     user = db.get(User, user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or user.approval_status != "approved":
         raise Unauthorized("User not found or inactive")
 
     user_id_var.set(str(user.id))

@@ -41,6 +41,10 @@ param(
     [string]$MlflowPython = "",
     [string]$MlflowStore = "",
     [int]$MlflowPort = 5000,
+    # Phase 9: CPU workers (training, profiling) share the cores; -RemoteWorker adds a light worker
+    # for runs that only wait for a remote GPU (Kaggle), so they never hold a CPU worker
+    [ValidateRange(1, 8)][int]$Workers = 1,
+    [switch]$RemoteWorker,
     [switch]$SkipIis,
     [switch]$SkipFrontendBuild,
     # Writes the service XML and web.config into -OutDir and stops (no admin, nothing installed)
@@ -60,6 +64,10 @@ if ($HostName -notmatch '^[A-Za-z0-9.-]+$') { throw "-HostName: a plain host nam
 $p = Get-AppPaths $AppRoot
 $ApiId = "$Prefix-API"
 $WorkerId = "$Prefix-Worker"
+$WorkerIds = @($WorkerId)
+for ($i = 2; $i -le $Workers; $i++) { $WorkerIds += "$Prefix-Worker$i" }
+$RemoteWorkerId = "$Prefix-WorkerRemote"
+if ($RemoteWorker) { $WorkerIds += $RemoteWorkerId }
 $MlflowId = "$Prefix-MLflow"
 $SiteName = $Prefix
 $Account = "$env:COMPUTERNAME\$ServiceUser"
@@ -73,6 +81,7 @@ if ($EnvFile) {
     $envVars["MLENGINE_ENV_FILE"] = $EnvFile
     $env:MLENGINE_ENV_FILE = $EnvFile   # the checks and migrations below read the same settings
 }
+if ($BackupDir) { $envVars["BACKUP_DIR"] = $BackupDir }   # the System page reads last_backup.json there
 $depends = @()
 if ($PostgresService) { $depends += $PostgresService }
 else {
@@ -91,12 +100,22 @@ function Get-ServiceXmls([string]$Password) {
     # Stop: service_control.py drops a stop file and waits; the worker finishes its current step, the
     # job goes back to the queue, and the process exits. It runs by full path with -I and gets the
     # service id and folder as arguments, so it needs no working folder or env. 120 s: WinSW ends it.
-    $control = "--service-id $WorkerId --control-dir `"$RunDir`""
     $stopScript = Join-Path $p.Backend "app\jobs\service_control.py"
-    $list[$WorkerId] = New-ServiceXml @common -Id $WorkerId -DisplayName "ML Engine Worker" `
-        -Description "ML Engine background jobs (training, profiling, remote GPU runs)" -Executable $p.Python `
-        -Arguments "-m app.worker $control" -StopTimeoutSeconds 120 `
-        -StopExecutable $p.Python -StopArguments "-I `"$stopScript`" --stop $control --wait 110"
+    $cpuWorkers = @($WorkerIds | Where-Object { $_ -ne $RemoteWorkerId }).Count
+    $threads = [Math]::Max(1, [Math]::Floor(([Environment]::ProcessorCount - 1) / $cpuWorkers))
+    foreach ($id in $WorkerIds) {
+        $remote = $id -eq $RemoteWorkerId
+        $workerEnv = $envVars.Clone()
+        $workerEnv["WORKER_CPUS"] = if ($remote) { "2" } else { "$threads" }   # CPU workers share the cores
+        $workerCommon = $common.Clone(); $workerCommon["Environment"] = $workerEnv
+        $control = "--service-id $id --control-dir `"$RunDir`""
+        $queueArg = if ($remote) { "--queue remote" } else { "--queue all" }
+        $label = if ($remote) { "ML Engine Worker (remote GPU runs)" } else { "ML Engine Worker" + $(if ($id -ne $WorkerId) { " " + $id.Substring($WorkerId.Length) }) }
+        $list[$id] = New-ServiceXml @workerCommon -Id $id -DisplayName $label `
+            -Description "ML Engine background jobs ($(if ($remote) { 'runs that only wait for a remote GPU' } else { 'training, profiling' }))" `
+            -Executable $p.Python -Arguments "-m app.worker $queueArg $control" -StopTimeoutSeconds 120 `
+            -StopExecutable $p.Python -StopArguments "-I `"$stopScript`" --stop $control --wait 110"
+    }
     if ($MlflowPython) {
         $store = if ($MlflowStore) { $MlflowStore } else { "C:\ProgramData\MLEngine\mlflow" }
         $db = "sqlite:///" + (Join-Path $store "mlflow.db").Replace("\", "/")
@@ -148,7 +167,8 @@ if (-not $SkipFrontendBuild) {
 Write-WebConfig -Template $p.Template -Dist $p.Dist -ApiPort $ApiPort
 
 Write-Step "Stopping an earlier install"
-foreach ($id in @($WorkerId, $ApiId, $MlflowId)) { Remove-WinSWService $p.Services $id }
+$earlier = @(Get-Service -Name "$Prefix-Worker*" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+foreach ($id in @($earlier + $WorkerIds + @($ApiId, $MlflowId) | Select-Object -Unique)) { Remove-WinSWService $p.Services $id }
 
 Write-Step "Service account and folder rights"
 $password = Set-ServiceUser $ServiceUser
@@ -181,13 +201,14 @@ Save-InstallState $p.State @{
     prefix = $Prefix; api_port = $ApiPort; env_file = $EnvFile; service_user = $ServiceUser
     host_name = $HostName; http_port = $HttpPort; https = $Https; site = $SiteName
     mlflow = [bool]$MlflowPython; backup_dir = $BackupDir; installed_at = (Get-Date).ToString("s")
+    workers = @($WorkerIds)
 }
 
 if ($xmls.Contains($MlflowId)) { Start-Service $MlflowId }
 Start-Service $ApiId
 Wait-Health "http://127.0.0.1:$ApiPort/health"
 Write-Note "API is up on 127.0.0.1:$ApiPort"
-Start-Service $WorkerId
+foreach ($id in $WorkerIds) { Start-Service $id }
 
 if (-not $SkipIis) {
     Write-Step "IIS"

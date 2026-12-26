@@ -9,7 +9,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import Conflict, Unauthorized
+from app.core.errors import Conflict, Forbidden, Unauthorized
 from app.core.security import (
     create_access_token,
     hash_password,
@@ -38,14 +38,16 @@ def _unique_slug(db: Session, name: str) -> str:
     return slug
 
 
-def register(db: Session, *, email: str, password: str, full_name: str, ip: str | None) -> User:
+def register(db: Session, *, email: str, password: str, full_name: str, ip: str | None,
+             approval_status: str = "approved", platform_admin: bool = False) -> User:
     """New user + their personal organization (as owner) + a 'Default' workspace."""
 
     email = email.strip().lower()
     if db.scalar(select(User.id).where(User.email == email)):
         raise Conflict("An account with this email already exists")
 
-    user = User(email=email, password_hash=hash_password(password), full_name=full_name.strip())
+    user = User(email=email, password_hash=hash_password(password), full_name=full_name.strip(),
+                approval_status=approval_status, is_platform_admin=platform_admin)
     db.add(user)
     db.flush()
 
@@ -60,7 +62,8 @@ def register(db: Session, *, email: str, password: str, full_name: str, ip: str 
     db.flush()
 
     audit.record(db, "auth.register", user_id=user.id, organization_id=organization.id,
-                 resource_type="user", resource_id=user.id, ip=ip)
+                 resource_type="user", resource_id=user.id, ip=ip,
+                 details={"approval_status": approval_status, "platform_admin": platform_admin})
     return user
 
 
@@ -77,6 +80,13 @@ def authenticate(db: Session, *, email: str, password: str, ip: str | None) -> U
         audit.record(db, "auth.login_failed", user_id=user.id, ip=ip)
         db.commit()
         raise Unauthorized("Incorrect email or password")
+
+    # Only after the right password: the answer then tells nothing to someone guessing emails
+    if user.approval_status == "pending":
+        raise Forbidden("Your account is waiting for approval. You will get an email when it is ready.",
+                        code="approval_pending")
+    if user.approval_status == "rejected":
+        raise Forbidden("Your account request was not approved.", code="approval_rejected")
 
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
@@ -133,7 +143,7 @@ def rotate_refresh_token(db: Session, raw_token: str, *, user_agent: str | None,
         raise Unauthorized("Refresh token expired")
 
     user = db.get(User, token.user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or user.approval_status != "approved":
         raise Unauthorized("User not found or inactive")
 
     token.revoked_at = _now()

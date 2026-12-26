@@ -51,6 +51,9 @@ class Workspace(IdMixin, TimestampMixin, Base):
     # May members train on their own remote GPU account (Kaggle)? Training rows (never test data)
     # then leave this server. Off by default; only admins change it (audit log).
     remote_compute: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # May the platform keep the last rows sent to this workspace's models, for drift reports?
+    # Off by default; only admins change it (Phase 9).
+    log_prediction_inputs: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     organization: Mapped[Organization] = relationship(back_populates="workspaces")
 

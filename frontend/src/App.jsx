@@ -6,7 +6,9 @@ import { api } from "./api";
 import { useActiveMembership, useCan, useDatasets, useVersions, useWorkspaces } from "./hooks";
 import { useAppStore, useAuthStore } from "./store";
 import { Loader } from "./components/ui";
-import { Login, Register } from "./pages/Auth";
+import { AcceptInvite, ForgotPassword, Login, Register, ResetPassword } from "./pages/Auth";
+import Team from "./pages/Team";
+import Admin from "./pages/Admin";
 import Datasets from "./pages/Datasets";
 import EDA from "./pages/EDA";
 import Quality from "./pages/Quality";
@@ -48,9 +50,13 @@ const GROUPS = [
     items: [
       { to: "/models", label: "Models", hint: "Predict, deploy & API keys", icon: "cube" },
       { to: "/accounts", label: "Free GPU", hint: "Connect your Kaggle account", icon: "chip" },
+      { to: "/team", label: "Team & usage", hint: "Invite people, see limits", icon: "users" },
     ],
   },
 ];
+
+// Only for the platform admin (approves accounts, watches the server)
+const ADMIN_ITEM = { to: "/admin", label: "Platform admin", hint: "Accounts & system", icon: "server" };
 
 export default function App() {
   const status = useAuthStore((s) => s.status);
@@ -74,6 +80,9 @@ export default function App() {
         path="/register"
         element={status === "authenticated" ? <Navigate to="/datasets" replace /> : <Register />}
       />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/invite" element={<AcceptInvite />} />
       <Route element={<RequireAuth />}>
         <Route element={<Layout />}>
           <Route path="/" element={<Navigate to="/datasets" replace />} />
@@ -86,6 +95,8 @@ export default function App() {
           <Route path="/approvals" element={<Approvals />} />
           <Route path="/models" element={<Models />} />
           <Route path="/accounts" element={<Accounts />} />
+          <Route path="/team" element={<Team />} />
+          <Route path="/admin" element={<RequirePlatformAdmin><Admin /></RequirePlatformAdmin>} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
@@ -98,6 +109,11 @@ function RequireAuth() {
   const location = useLocation();
   if (status !== "authenticated") return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   return <Outlet />;
+}
+
+function RequirePlatformAdmin({ children }) {
+  const user = useAuthStore((s) => s.user);
+  return user?.is_platform_admin ? children : <Navigate to="/datasets" replace />;
 }
 
 // Sections that show one dataset: each gets the dataset picker on top
@@ -173,6 +189,21 @@ function Layout() {
     }
   };
 
+  // Phase 9: may the platform keep rows sent to this workspace's models, for drift reports?
+  const toggleKeepInputs = async () => {
+    const on = !workspace.log_prediction_inputs;
+    const question = on
+      ? "Keep prediction inputs in this workspace?\n\nThe newest 5,000 rows sent to each model are stored, so the drift report can compare them with the training data. Turn it off for personal or confidential data."
+      : "Stop keeping prediction inputs? The rows kept so far are deleted.";
+    if (!window.confirm(question)) return;
+    try {
+      await api.updateWorkspace(workspace.id, { log_prediction_inputs: on });
+      await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+    } catch (e) {
+      window.alert(e.message);
+    }
+  };
+
   return (
     <div className="grid min-h-screen grid-cols-1 lg:grid-cols-[272px_1fr]">
       <aside className="sidebar">
@@ -231,6 +262,18 @@ function Layout() {
                 {canManageWorkspaces && (
                   <button type="button" className="link text-xs" onClick={toggleRemote}>
                     {workspace.remote_compute ? "Turn off" : "Turn on"}
+                  </button>
+                )}
+              </span>
+            )}
+            {workspace && (
+              <span className="flex items-center justify-between gap-2 text-xs font-normal">
+                <span title="Whether the newest rows sent to models are kept for drift reports">
+                  Keep prediction inputs: <strong>{workspace.log_prediction_inputs ? "on" : "off"}</strong>
+                </span>
+                {canManageWorkspaces && (
+                  <button type="button" className="link text-xs" onClick={toggleKeepInputs}>
+                    {workspace.log_prediction_inputs ? "Turn off" : "Turn on"}
                   </button>
                 )}
               </span>
@@ -295,6 +338,18 @@ function Layout() {
               </div>
             </div>
           ))}
+          {user?.is_platform_admin && (
+            <div>
+              <div className="nav-group">Platform</div>
+              <NavLink to={ADMIN_ITEM.to} className="nav-link" title={ADMIN_ITEM.hint}>
+                <Icon name={ADMIN_ITEM.icon} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{ADMIN_ITEM.label}</span>
+                  <small className="block truncate">{ADMIN_ITEM.hint}</small>
+                </span>
+              </NavLink>
+            </div>
+          )}
         </nav>
 
         <div className="mt-auto flex flex-col gap-3">

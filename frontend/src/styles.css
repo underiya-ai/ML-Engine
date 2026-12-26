@@ -82,6 +82,14 @@
   .card-head p { @apply mt-0.5 mb-0 text-[13px]; }
   .grid-2 { @apply grid grid-cols-1 gap-5 lg:grid-cols-2; }
   .stat-grid { @apply grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-3; }
+  /* Phase 9: usage meters */
+  .meter { @apply flex flex-col gap-1.5; }
+  .meter-track { @apply h-2.5 w-full overflow-hidden rounded-full bg-slate-100; }
+  .meter-fill { @apply h-full rounded-full transition-all; }
+  .meter-low { background: var(--color-leaf); }
+  .meter-mid { background: var(--color-sun); }
+  .meter-high { background: var(--color-berry); }
+  .meter-none { @apply bg-slate-300; }
   .stat { @apply flex flex-col gap-0.5 rounded-xl border border-line bg-white px-4 py-3.5; }
   .card .stat { @apply bg-canvas; }
   .stat-label { @apply text-xs font-medium text-ink-2; }

@@ -183,6 +183,13 @@ def decide(db: Session, ctx: TenantContext, approval: ApprovalRequest, decision:
         db.commit()
         return workflow
 
+    # Every chosen model trains on the approver's Kaggle GPU: the job only waits, so the light
+    # remote worker takes it and the CPU workers stay free (Phase 9)
+    actions = recorded.get("actions") if isinstance(recorded, dict) else None
+    only_remote = (approval.kind in remote_plan.REMOTE_GATES and isinstance(actions, dict)
+                   and actions.get("models")
+                   and all((actions.get("where") or {}).get(m) == "kaggle" for m in actions["models"]))
     # Keyed by interrupt id: the value can only answer this question, never a later gate
-    wf.dispatch(db, workflow, {"resume": {approval.interrupt_id: resume_value}})
+    wf.dispatch(db, workflow, {"resume": {approval.interrupt_id: resume_value}},
+                queue_name="remote" if only_remote else "default")
     return workflow

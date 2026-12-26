@@ -23,6 +23,7 @@ Assert-Admin
 $p = Get-AppPaths $AppRoot
 $state = Read-InstallState $p.State
 $ApiId = "$($state.prefix)-API"; $WorkerId = "$($state.prefix)-Worker"; $MlflowId = "$($state.prefix)-MLflow"
+$WorkerIds = if ($state.workers) { @($state.workers) } else { @($WorkerId) }   # installs before Phase 9: one worker
 if ($state.env_file) { $env:MLENGINE_ENV_FILE = $state.env_file }
 
 if ($state.backup_dir -and -not $SkipBackup) {
@@ -32,7 +33,7 @@ if ($state.backup_dir -and -not $SkipBackup) {
 }
 
 Write-Step "Stopping services (the worker finishes its current step first)"
-Stop-MLService $WorkerId 150
+foreach ($id in $WorkerIds) { Stop-MLService $id 150 }
 Stop-MLService $ApiId 60
 
 try {
@@ -56,6 +57,6 @@ try {
     if ($state.mlflow) { Start-Service $MlflowId }
     Start-Service $ApiId
     Wait-Health "http://127.0.0.1:$($state.api_port)/health"
-    Start-Service $WorkerId
+    foreach ($id in $WorkerIds) { Start-Service $id }
 }
 Write-Host "Upgrade done." -ForegroundColor Green

@@ -105,6 +105,40 @@ class Settings(BaseSettings):
     remote_max_output_mb: int = 512       # larger result files are refused
     kaggle_accelerator: str = "NvidiaTeslaT4"
 
+    # Accounts and email (Phase 9). approval: new accounts wait until a platform admin approves them.
+    signup_mode: Literal["open", "approval", "closed"] = "open"
+    # Links in emails are built from this, never from the request's Host header
+    public_base_url: str = "http://localhost:5173"
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_from: str | None = None
+    smtp_tls: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_timeout_seconds: int = 20
+    password_reset_minutes: int = 30
+    invite_days: int = 7
+
+    # Usage limits per organization (Phase 9). 0 = no limit.
+    org_storage_limit_gb: float = 5.0
+    org_max_running_jobs: int = 1
+    org_max_runs_per_day: int = 20
+    api_key_per_minute: int = 60
+    api_key_per_day: int = 10_000
+
+    # Workers (Phase 9): bigger datasets are profiled by a worker instead of inside the request
+    profile_inline_max_mb: float = 25.0
+    # Uploads are scanned with Microsoft Defender. auto: scan when Defender is there, warn otherwise.
+    malware_scan: Literal["off", "auto", "required"] = "auto"
+    malware_scan_timeout_seconds: int = 300
+    defender_path: Path | None = None  # None: found under ProgramData / Program Files
+
+    # Where the nightly backup writes last_backup.json (System page). None: read from the install record.
+    backup_dir: Path | None = None
+
+    # Model monitoring (Phase 9): rows of prediction input kept per model when a workspace allows it
+    prediction_sample_rows: int = 5_000
+
     # HTTP
     frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     rate_limit_enabled: bool = True

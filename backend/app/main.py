@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from slowapi.errors import RateLimitExceeded
 from fastapi.responses import JSONResponse
 
-from app.api.v1 import approvals, auth, connections, datasets, notifications, organizations, workflows, workspaces, models, api_keys
+from app.api.v1 import approvals, auth, connections, datasets, notifications, organizations, platform, workflows, workspaces, models, api_keys
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import org_id_var, request_id_var, setup_logging, user_id_var
@@ -68,7 +68,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Request-ID"],
+        expose_headers=["X-Request-ID", "Retry-After"],
     )
 
     @app.get("/health", tags=["Health"])
@@ -81,7 +81,7 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     for module in (auth, organizations, workspaces, datasets, workflows, approvals, notifications, models, api_keys,
-                   connections):
+                   connections, platform):
         app.include_router(module.router, prefix=API_PREFIX)
     app.include_router(models.tracking_router, prefix=API_PREFIX)
 

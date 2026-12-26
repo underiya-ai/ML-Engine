@@ -2,7 +2,7 @@ import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.api.deps import DbSession, client_ip, require
 from app.core.errors import BadRequest, NotFound
@@ -180,6 +180,8 @@ def ai_insights(dataset_id: uuid.UUID, ctx: Reader, db: DbSession, version: Vers
 def profile_report(dataset_id: uuid.UUID, ctx: Reader, db: DbSession, version: VersionQuery = None):
     """YData profiling HTML report (saved)."""
     out = _profile(db, ctx, dataset_id, version, "report")
+    if out["status"] == "running":  # a worker is building it (big file): the page asks again
+        return JSONResponse({"status": "running"}, status_code=status.HTTP_202_ACCEPTED)
     return FileResponse(profiles.artifact_path(db, out["id"]), media_type="text/html")
 
 

@@ -10,6 +10,9 @@ a model file from outside; it checks every returned choice against the model's s
 Files of one search (a folder):
     spec.json       columns, approved plans, metric, folds, budget, the user's hyperparameters, seed
     train.parquet   the training rows (+ __target__); the holdout rows are never written
+
+A time-series search (spec "agent": "timeseries") has the same files: the series before its
+holdout (__time__, __target__) and the model context (frequency, season, horizon...).
 """
 
 import json
@@ -26,6 +29,8 @@ from app.ml.train import Result, Trainer, TrainingPlan
 
 SPEC_VERSION = 1
 TARGET = "__target__"
+TIME = "__time__"
+AGENTS = ("tabular", "timeseries")
 SPEC_FILE, DATA_FILE, RESULTS_FILE = "spec.json", "train.parquet", "results.json"
 STATUSES = ("trained", "failed", "stopped")
 MAX_SCORE = 1e12
@@ -65,9 +70,7 @@ def write_inputs(folder: Path, data, spec: dict) -> None:
 
 
 def load_inputs(folder: Path):
-    spec = json.loads((Path(folder) / SPEC_FILE).read_text(encoding="utf-8"))
-    if spec.get("version") != SPEC_VERSION:
-        raise ValueError(f"this runner understands search version {SPEC_VERSION}, not {spec.get('version')}")
+    spec = _spec(folder)
     frame = pd.read_parquet(Path(folder) / DATA_FILE)
     y = frame.pop(TARGET) if TARGET in frame.columns else None
     data = SimpleNamespace(problem_type=spec["problem_type"], target=TARGET, X_train=frame, y_train=y,
@@ -83,13 +86,76 @@ def result_dict(result: Result) -> dict:
             "raw": result.raw, "trials": result.trials, "seconds": round(result.seconds, 2)}
 
 
+def _spec(folder: Path) -> dict:
+    spec = json.loads((Path(folder) / SPEC_FILE).read_text(encoding="utf-8"))
+    if spec.get("version") != SPEC_VERSION:
+        raise ValueError(f"this runner understands search version {SPEC_VERSION}, not {spec.get('version')}")
+    if spec.get("agent", "tabular") not in AGENTS:
+        raise ValueError(f"this runner cannot search for {str(spec.get('agent'))[:40]!r}")
+    return spec
+
+
 def run(folder: Path, n_jobs: int, on_event, on_result, should_stop) -> list[dict]:
     """The search itself. on_result gets a result dict every time a model improves."""
+    if _spec(folder).get("agent") == "timeseries":
+        return run_ts(folder, n_jobs, on_event, on_result, should_stop)
     spec, data, pre = load_inputs(folder)
     plan = spec["plan"]
     trainer = Trainer(data, pre, TrainingPlan(plan["models"], plan["metric"], plan["folds"], plan["budget_seconds"],
                                               plan["hyperparams"]), n_jobs,
                       on_event=on_event, on_result=lambda r: on_result(result_dict(r)), should_stop=should_stop)
+    return [result_dict(r) for r in trainer.run().values()]
+
+
+# --- time series -------------------------------------------------------------------------------
+
+CONTEXT_KEYS = ("freq_alias", "season", "calendar", "trend", "seed", "length", "horizon")
+
+
+def make_ts_spec(train, ctx, models: list[str], metric: str, windows: int, budget_seconds: float,
+                 hyperparams: dict | None) -> dict:
+    """train = the series WITHOUT its holdout; ctx = its model context (app.ml.timeseries.models)."""
+    return {
+        "version": SPEC_VERSION, "agent": "timeseries",
+        "context": {"freq_alias": ctx.freq_alias, "season": ctx.season, "calendar": list(ctx.calendar),
+                    "trend": bool(ctx.trend), "seed": int(ctx.seed), "length": int(ctx.length),
+                    "horizon": int(ctx.horizon)},
+        "plan": {"models": list(models), "metric": metric, "windows": int(windows),
+                 "budget_seconds": float(budget_seconds),
+                 "hyperparams": {m: (hyperparams or {}).get(m) or {} for m in models}},
+        "rows": int(len(train)),
+    }
+
+
+def write_ts_inputs(folder: Path, train, spec: dict) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    frame = pd.DataFrame({TIME: train.index, TARGET: train.to_numpy(dtype=float)})
+    frame.to_parquet(folder / DATA_FILE, index=False)
+    (folder / SPEC_FILE).write_text(json.dumps(spec), encoding="utf-8")
+
+
+def ts_context(spec: dict, n_jobs: int = 1):
+    from app.ml.timeseries import models as ts_models
+    c = spec["context"]
+    return ts_models.Context(freq_alias=str(c["freq_alias"]), season=c["season"], calendar=tuple(c["calendar"]),
+                             trend=bool(c["trend"]), seed=int(c["seed"]), n_jobs=int(n_jobs),
+                             length=int(c["length"]), horizon=int(c["horizon"]))
+
+
+def run_ts(folder: Path, n_jobs: int, on_event, on_result, should_stop) -> list[dict]:
+    from app.ml.timeseries import backtest
+    spec = _spec(folder)
+    frame = pd.read_parquet(Path(folder) / DATA_FILE)
+    ctx = ts_context(spec, n_jobs)
+    index = pd.DatetimeIndex(pd.to_datetime(frame[TIME]))
+    series = pd.Series(frame[TARGET].to_numpy(dtype=float), index=index, name=TARGET).asfreq(ctx.freq_alias)
+    if series.isna().any():
+        raise ValueError("the series has gaps; it must be the cleaned, regular series")
+    plan = spec["plan"]
+    trainer = backtest.TsTrainer(series, ctx, backtest.TsPlan(plan["models"], plan["metric"], plan["windows"],
+                                                              plan["budget_seconds"], plan["hyperparams"]),
+                                 on_event=on_event, on_result=lambda r: on_result(result_dict(r)),
+                                 should_stop=should_stop)
     return [result_dict(r) for r in trainer.run().values()]
 
 
@@ -144,11 +210,14 @@ class ReplayTrial:
         pass
 
 
-def replay(problem: str, algorithm: str, raw: dict | None, overrides: dict | None, registry=ALGORITHMS) -> dict:
-    """The model's parameters, built here from the returned choices (None = the baseline fit)."""
+def replay(problem, algorithm: str, raw: dict | None, overrides: dict | None, registry=ALGORITHMS) -> dict:
+    """The model's parameters, built here from the returned choices (None = the baseline fit).
+    problem: the problem type (tabular) or the model context (time series): what the space reads."""
     if raw is None:
         return H.fixed_values(overrides)
     algo = registry[algorithm]
+    if algo.space is None:
+        raise ValueError(f"{algorithm} has nothing to tune, so it cannot return tuned choices")
     trial = ReplayTrial(raw)
     params = algo.space(H.OverrideTrial(trial, overrides or {}), problem)
     extra = set(raw) - trial.used
@@ -166,8 +235,14 @@ def _number(value, name: str, optional: bool = True):
     return float(value)
 
 
-def check_result(spec: dict, item, registry=ALGORITHMS) -> Result:
+def check_result(spec: dict, item, registry=None) -> Result:
     """One returned result -> a Result with parameters rebuilt here. Raises ValueError when invalid."""
+    timeseries = spec.get("agent") == "timeseries"
+    if registry is None:
+        if timeseries:
+            from app.ml.timeseries.models import ALGORITHMS as registry
+        else:
+            registry = ALGORITHMS
     if not isinstance(item, dict):
         raise ValueError("a result must be an object")
     algorithm = item.get("algorithm")
@@ -190,5 +265,6 @@ def check_result(spec: dict, item, registry=ALGORITHMS) -> Result:
             raise ValueError(f"{algorithm}: a trained model needs a score")
         overrides = spec["plan"]["hyperparams"].get(algorithm) or {}
         result.raw = item.get("raw")
-        result.params = replay(spec["problem_type"], algorithm, result.raw, overrides, registry)
+        problem = ts_context(spec) if timeseries else spec["problem_type"]
+        result.params = replay(problem, algorithm, result.raw, overrides, registry)
     return result

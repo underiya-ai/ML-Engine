@@ -38,3 +38,11 @@ Server (aapka laptop) pe har org ki training CPU khaati hai. Bhaari kaam asal me
 - Runner ke ZIP mein lambe path nahi; venv `%LOCALAPPDATA%\MLEngineRunner` mein.
 - DPAPI: token sirf usi Windows user ke liye padhne layak hai.
 - Laptop so jaaye to task ki heartbeat ruk jaati hai. 2 minute baad task dobara queue mein jaata hai (koi aur runner ya wahi runner baad mein utha le). Task kabhi atka nahi rehta: budget + 30 minute pe fail.
+
+## Phase 10b: time series
+- Spec mein `"agent": "timeseries"`, model context (frequency, season, calendar, trend, seed, length, horizon) aur plan (models, metric, backtest windows, budget, hyperparams).
+- `train.parquet` mein sirf holdout se pehle ki series (`__time__`, `__target__`). Holdout ke aakhri `horizon` points kabhi bahar nahi jaate.
+- Runner aur Kaggle wahi `TsTrainer` chalate hain (`search.run` spec dekh ke chunta hai). Wapas raw Optuna choices; server unhe model context ke saath replay karta hai.
+- Bahar sirf tune hone wale models ja sakte hain (Naive / Seasonal Naive mein search hi nahi). Prophet server pe hi, kyunki runner use install nahi karta.
+- Evaluation pehle jaisa server pe: backtest errors se intervals, holdout score, poori series pe final fit.
+- Windows: away folders `storage/away/<workflow>/` mein, taaki Kaggle upload ka gehra code folder 260 akshar se na badhe. Kaggle run ke baad upload copy hata di jaati hai.

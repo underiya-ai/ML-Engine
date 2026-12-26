@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { HyperparamPanel, useHyperparams, withHyperparams } from "./hyperparams";
+import { RemoteCell, RemoteHeader, RemoteNotes, useRemoteChoice } from "./remoteChoice";
 import { Badge, Card } from "./ui";
 
 // Phase 7a: the three Time-Series approvals. Same rules as every gate: the server validates the
@@ -200,6 +201,7 @@ export function TsTrainingEditor({ payload, decide, footer }) {
   const [metric, setMetric] = useState(payload.metric);
   const [budget, setBudget] = useState(payload.budget_minutes);
   const [windows, setWindows] = useState(payload.backtest_windows);
+  const choice = useRemoteChoice(payload, models);
   useEffect(() => {
     setModels(new Set(payload.models || []));
     setMetric(payload.metric);
@@ -213,6 +215,7 @@ export function TsTrainingEditor({ payload, decide, footer }) {
     setModels(next);
   };
   const plan = { models: [...models], metric, budget_minutes: budget, backtest_windows: windows };
+  if (choice.away.length) Object.assign(plan, choice.plan);
   const [low, high] = payload.budget_range || [1, 60];
 
   return (
@@ -231,6 +234,7 @@ export function TsTrainingEditor({ payload, decide, footer }) {
               <th>Type</th>
               <th>Why</th>
               <th>Est. time</th>
+              <RemoteHeader choice={choice} />
             </tr>
           </thead>
           <tbody>
@@ -254,11 +258,13 @@ export function TsTrainingEditor({ payload, decide, footer }) {
                 </td>
                 <td className="text-ink-2 text-sm">{m.agent_reason || m.reasons?.join("; ") || "-"}</td>
                 <td className="text-ink-2">{m.estimate_seconds < 1 ? "< 1 s" : `~${Math.round(m.estimate_seconds)} s`}</td>
+                <RemoteCell choice={choice} model={m} models={models} />
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      <RemoteNotes choice={choice} what="this series" />
       <HyperparamPanel options={options} models={models} value={hp} onChange={setHp} />
       <div className="mt-3 grid gap-3 md:grid-cols-3">
         <label className="field">
@@ -289,7 +295,7 @@ export function TsTrainingEditor({ payload, decide, footer }) {
         </label>
       </div>
       {payload.notes?.length > 0 && <p className="muted text-sm">{payload.notes.join(" · ")}</p>}
-      {footer("Start training", () => decide({ action: "approve", plan: withHyperparams(plan, hp, models) }), `${models.size} model(s) · ${budget} min`)}
+      {footer("Start training", () => decide({ action: "approve", plan: withHyperparams(plan, hp, models) }), `${models.size} model(s) · ${budget} min${choice.summary}`)}
     </Card>
   );
 }

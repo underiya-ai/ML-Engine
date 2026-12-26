@@ -47,10 +47,10 @@ def split(plan: dict, models: list[str]) -> tuple[list[str], list[str], list[str
             [m for m in models if where.get(m) == LOCAL], [m for m in models if where.get(m) == KAGGLE])
 
 
-def _approver(state) -> uuid.UUID:
+def _approver(state, kind: str = "training_plan") -> uuid.UUID:
     with get_sessionmaker()() as db:
         approval = db.scalar(select(ApprovalRequest).where(
-            ApprovalRequest.workflow_id == uuid.UUID(state.workflow_id), ApprovalRequest.kind == "training_plan",
+            ApprovalRequest.workflow_id == uuid.UUID(state.workflow_id), ApprovalRequest.kind == kind,
             ApprovalRequest.status == "approved").order_by(ApprovalRequest.decided_at.desc()).limit(1))
     if approval is None or approval.decided_by is None:
         raise RuntimeError("No approval of the training plan was found, so there is no computer to run on")
@@ -58,20 +58,37 @@ def _approver(state) -> uuid.UUID:
 
 
 class Away:
-    """One training's searches away from this server. on_result is the leaderboard writer."""
+    """One training's searches away from this server. on_result is the leaderboard writer.
+
+    The defaults are the tabular training; the time-series training passes its own step, gate,
+    model registry, spec maker and input writer (the same search code runs both)."""
 
     def __init__(self, state, data, plan: dict, metric: str, budget: float, on_result: Callable[[Result], None],
-                 upsert: Callable[..., None]):
+                 upsert: Callable[..., None], *, step: str = "training", kind: str = "training_plan",
+                 registry=ALGORITHMS, target: str = TASK_TARGET, make_spec: Callable[[list[str]], dict] | None = None,
+                 write: Callable[[Path, dict], None] | None = None):
         self.state, self.data, self.plan, self.metric, self.budget = state, data, plan, metric, budget
         self.on_result, self.upsert = on_result, upsert
-        self.root = Path(state.output_dir) / "search"
+        self.step, self.kind, self.registry, self.target = step, kind, registry, target
+        self.make_spec, self.write_fn = make_spec, write
+        # A short folder: the Kaggle upload nests the code (code/app/ml/timeseries/...), and a deep
+        # workflow folder would pass Windows' 260-character path limit
+        self.root = (Path(get_storage().path("")) / "away" / uuid.UUID(state.workflow_id).hex
+                     / ("search" if step == "training" else step))
 
     def emit(self, message: str, level: str = "info", data: dict | None = None) -> None:
-        events.emit_for(self.state, message, step="training", level=level, data=data)
+        events.emit_for(self.state, message, step=self.step, level=level, data=data)
 
     def spec(self, models: list[str]) -> dict:
+        if self.make_spec is not None:
+            return self.make_spec(models)
         return search.make_spec(self.data, self.state.approved, models, self.metric, self.plan["cv_folds"],
                                 self.budget, self.plan.get("hyperparams") or {})
+
+    def write(self, folder: Path, spec: dict) -> None:
+        if self.write_fn is not None:
+            return self.write_fn(folder, spec)
+        search.write_inputs(folder, self.data, spec)
 
     def mark(self, models: list[str], where: str, phase: str, **extra) -> None:
         for m in models:
@@ -93,7 +110,7 @@ class Away:
                 got.add(algorithm)
                 continue
             try:
-                result = search.check_result(spec, item, ALGORITHMS)
+                result = search.check_result(spec, item, self.registry)
             except ValueError as exc:
                 if algorithm in spec["plan"]["models"]:
                     self.on_result(Result(algorithm, status="failed",
@@ -114,18 +131,18 @@ class Away:
     def start_local(self, models: list[str]) -> uuid.UUID:
         spec = self.spec(models)
         folder = self.root / LOCAL
-        search.write_inputs(folder, self.data, spec)
+        self.write(folder, spec)
         key = folder.resolve().relative_to(Path(get_storage().path("")).resolve()).as_posix()
         with get_sessionmaker()() as db:
             task = runners.get_or_create_task(db, organization_id=uuid.UUID(self.state.organization_id),
                                               workflow_id=uuid.UUID(self.state.workflow_id),
-                                              user_id=_approver(self.state), target=TASK_TARGET, spec=spec,
+                                              user_id=_approver(self.state, self.kind), target=self.target, spec=spec,
                                               data_key=key)
             online = runners.any_online(db, task.organization_id, task.user_id)
             task_id, status = task.id, task.status
             db.commit()
         self.mark(models, LOCAL, "waiting" if status == "queued" else "running")
-        self.emit("The search of " + ", ".join(ALGORITHMS[m].label for m in models) + " waits for your computer"
+        self.emit("The search of " + ", ".join(self.registry[m].label for m in models) + " waits for your computer"
                   + ("" if online else ": no runner of yours is online now; start it with 'run.cmd run'"),
                   level="progress" if online else "warning", data={"remote": LOCAL, "state": "waiting"})
         return task_id
@@ -199,9 +216,10 @@ class Away:
         spec = self.spec(models)
         if not job_state.get("fetched") and not job_state.get("dataset_ref"):
             runner_bundle.clear(folder)
-            search.write_inputs(upload, self.data, spec)
+            self.write(upload, spec)
             runner_bundle.copy_code(upload / "code")
-        slug = slug or f"mle-{self.state.workflow_id[:8]}-search-{secrets.token_hex(2)}"
+        slug = slug or f"mle-{self.state.workflow_id[:8]}-{'ts' if self.kind != 'training_plan' else 'search'}-" \
+                       f"{secrets.token_hex(2)}"
         info = {"slug": slug, "job": job_state}
 
         def save(job: dict) -> None:
@@ -212,7 +230,7 @@ class Away:
                                                      "started_at": job.get("started_at")}})
 
         try:
-            creds = remote_access.approver_credentials(self.state, "training_plan")
+            creds = remote_access.approver_credentials(self.state, self.kind)
         except RuntimeError as exc:
             return self.fail(models, KAGGLE, str(exc))
         save(job_state)
@@ -230,6 +248,7 @@ class Away:
             payload = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         except (ValueError, UnicodeDecodeError):
             payload = {}
+        runner_bundle.clear(upload)                 # the run is over: the uploaded copy is not needed here
         got = self.apply(spec, payload.get("results"), KAGGLE, final=True, seen={})
         missing = [m for m in models if m not in got]
         if missing:

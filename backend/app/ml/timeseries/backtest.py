@@ -218,6 +218,7 @@ class TsTrainer:
             if result.best is None or trial.value > result.best:
                 result.best, result.best_std = trial.value, trial.user_attrs.get("std")
                 result.params = trial.user_attrs.get("params", trial.params)
+                result.raw = dict(trial.params)       # what a search away from the server sends back
                 self.on_result(result)
                 self.on_event(f"{algo.label} trial {result.trials}: new best {self.plan.metric} {-trial.value:.4f}",
                               level="progress", data={"algorithm": result.algorithm, "score": round(-trial.value, 6)})

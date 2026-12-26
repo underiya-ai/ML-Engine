@@ -9,11 +9,14 @@ edits, or reject; an edit passes the same rules as an agent's plan.
 
 import pandas as pd
 
+from app.agents import remote_plan
 from app.ml import hyperparams as HP
 from app.agents.tabular import training_support as support
 from app.agents.tabular.context import output
 from app.agents.timeseries import context, model_selection, problem
+from app.ml.timeseries import models as ts_models
 from app.ml.timeseries import series as ts
+from app.services.remote_gpu import access as remote_access
 from app.services.tabular_io import read_table
 
 
@@ -25,6 +28,18 @@ GATE_NODES = {
 PLAN_AGENT = {"ts_review": "forecast_problem", "ts_cleaning_plan": "ts_cleaning",
               "ts_training_plan": "forecast_model_selection"}
 MAX_SERIES_VALUES_SHOWN = 200
+
+# Phase 10: the backtest search can run on the approver's own computer or Kaggle CPU; the holdout
+# score and the final fit always run here. Prophet is left out (the runner does not install it).
+AWAY_OPTIONS = [{"value": "local", "label": "My computer"}, {"value": "kaggle", "label": "Kaggle CPU"}]
+AWAY_NOTE = ("Only the series before the holdout goes there; the settings it finds come back, are checked "
+             "here, and the final model is fitted and scored on this server, on points that never leave it.")
+NOT_AWAY = ("ts_prophet",)
+
+
+def can_go_away(key: str) -> bool:
+    algo = ts_models.ALGORITHMS.get(key)
+    return algo is not None and algo.space is not None and key not in NOT_AWAY
 
 
 # --- review ----------------------------------------------------------------------------
@@ -147,7 +162,8 @@ def proposed_training(state) -> dict:
     return {"models": [m["algorithm"] for m in out.get("models", [])],
             "metric": out.get("metric") or evidence.get("default_metric"),
             "budget_minutes": support.DEFAULT_BUDGET_MINUTES,
-            "backtest_windows": evidence.get("windows", model_selection.DEFAULT_WINDOWS), "hyperparams": {}}
+            "backtest_windows": evidence.get("windows", model_selection.DEFAULT_WINDOWS), "hyperparams": {},
+            "where": {}, "remote_consent": False}
 
 
 def training_payload(state) -> dict:
@@ -164,11 +180,13 @@ def training_payload(state) -> dict:
             "model_options": HP.with_specs(options, "timeseries", "forecasting"), "metrics": evidence.get("metrics", []),
             "window_options": list(model_selection.WINDOW_OPTIONS),
             "budget_range": [support.MIN_BUDGET_MINUTES, support.MAX_BUDGET_MINUTES],
-            "horizon": evidence.get("horizon"), "points": evidence.get("points"), "notes": evidence.get("notes", [])}
+            "horizon": evidence.get("horizon"), "points": evidence.get("points"), "notes": evidence.get("notes", []),
+            "remote": remote_plan.payload([o["algorithm"] for o in options if can_go_away(o["algorithm"])], [],
+                                          AWAY_NOTE, remote_access.workspace_allows(state), AWAY_OPTIONS)}
 
 
 def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
-    keys = ("models", "metric", "budget_minutes", "backtest_windows", "hyperparams")
+    keys = ("models", "metric", "budget_minutes", "backtest_windows", "hyperparams", "where", "remote_consent")
     plan = {**proposed_training(state), **{k: v for k, v in (edits or {}).items() if k in keys and v is not None}}
     _, evidence = _selection(state)
     shortlist = {s["algorithm"]: s for s in evidence.get("shortlist", [])}
@@ -194,6 +212,8 @@ def validate_training(state, edits: dict | None) -> tuple[dict, list[dict]]:
         errors.append({"column": "backtest_windows",
                        "reason": f"backtest windows must be one of {list(model_selection.WINDOW_OPTIONS)}"})
     HP.check_plan(plan, "timeseries", "forecasting", {k: s["label"] for k, s in shortlist.items()}, errors)
+    remote_plan.validate_where(state, plan, can_go_away, "tunable models (not Prophet)", errors,
+                               allowed=("cpu", "local", "kaggle"))
     return plan, errors
 
 

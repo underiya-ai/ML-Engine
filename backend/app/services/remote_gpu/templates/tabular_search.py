@@ -1,5 +1,5 @@
 """
-ML Engine: the hyperparameter search of tabular models on Kaggle CPU (Phase 10). Fixed script,
+ML Engine: the hyperparameter search of tabular and time-series models on Kaggle CPU (Phase 10). Fixed script,
 never generated. The private dataset holds spec.json, train.parquet (TRAINING rows only) and
 code/ (ML Engine's own search code, the same files the server and the local runner use).
 

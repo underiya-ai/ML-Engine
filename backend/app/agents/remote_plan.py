@@ -18,7 +18,8 @@ from app.services.remote_gpu import access as remote_access
 
 WHERE = ("cpu", "kaggle", "local")
 AWAY = ("kaggle", "local")       # the model trains away from this server
-REMOTE_GATES = ("graph_training_plan", "nlp_training_plan", "vision_training_plan", "training_plan")
+REMOTE_GATES = ("graph_training_plan", "nlp_training_plan", "vision_training_plan", "training_plan",
+                "ts_training_plan")
 KAGGLE_GPU = {"value": "kaggle", "label": "Kaggle GPU"}
 
 

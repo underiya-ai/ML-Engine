@@ -308,3 +308,121 @@ def test_kaggle_cpu_search_is_checked_and_scored_here(client, register, monkeypa
     assert lgbm["test_metrics"].get("accuracy") is not None
     assert len(provider.runs) == 1 and not any(r["gpu"] for r in provider.runs.values())   # CPU only
     assert provider.deleted
+
+
+# --- time series (Phase 10b) ---------------------------------------------------------------------
+
+def _ts_train(days=160):
+    from app.ml.timeseries import models as ts_models
+    index = pd.date_range("2025-01-01", periods=days, freq="D")
+    values = 50 + 0.2 * np.arange(days) + 8 * np.sin(np.arange(days) * 2 * np.pi / 7)
+    series = pd.Series(values, index=index).asfreq("D")
+    ctx = ts_models.Context(freq_alias="D", season=7, calendar=("dayofweek",), trend=True, seed=3, n_jobs=1,
+                            length=days, horizon=7)
+    return series, ctx
+
+
+def test_time_series_search_runs_from_files_and_results_are_rebuilt_here(tmp_path):
+    series, ctx = _ts_train()
+    models = ["ts_naive", "ts_ridge_lags", "ts_ets"]
+    spec = search.make_ts_spec(series, ctx, models, "mase", 2, 4, {})
+    search.write_ts_inputs(tmp_path, series, spec)
+    assert json.loads((tmp_path / search.SPEC_FILE).read_text())["agent"] == "timeseries"
+    results = search.run(tmp_path, 1, lambda *a, **k: None, lambda r: None, lambda: None)
+    assert {r["algorithm"] for r in results} == set(models)
+    for item in results:
+        checked = search.check_result(spec, item)
+        assert checked.status == item["status"]
+        if checked.status == "trained":
+            assert checked.best == item["best"] and isinstance(checked.params, dict)
+
+    ridge = {"algorithm": "ts_ridge_lags", "status": "trained", "best": -0.5, "trials": 3, "seconds": 1.0}
+    assert search.check_result(spec, {**ridge, "raw": {"alpha": 2.0, "difference": True}}).params == \
+        {"alpha": 2.0, "difference": True}
+    for raw in ({"alpha": 1e6, "difference": True}, {"alpha": 2.0}, {"alpha": 2.0, "difference": "yes"},
+                {"alpha": 2.0, "difference": True, "__import__": 1}):
+        with pytest.raises(ValueError):
+            search.check_result(spec, {**ridge, "raw": raw})
+    with pytest.raises(ValueError):           # a model with nothing to tune cannot return tuned choices
+        search.check_result(spec, {"algorithm": "ts_naive", "status": "trained", "best": -1.0, "raw": {"x": 1}})
+    with pytest.raises(ValueError):           # a model that was not in the plan
+        search.check_result(spec, {**ridge, "algorithm": "ts_sarima", "raw": None})
+
+
+def test_runner_zip_holds_the_time_series_code():
+    files = zipfile.ZipFile(io.BytesIO(runner_bundle.build_zip("https://ml.example.org"))).namelist()
+    for path in ("app/ml/timeseries/__init__.py", "app/ml/timeseries/models.py", "app/ml/timeseries/backtest.py",
+                 "app/ml/timeseries/series.py"):
+        assert f"MLEngineRunner/code/{path}" in files
+    assert "statsmodels==" in runner_bundle.requirements()
+
+
+def _ts_models(client, user, workflow_id):
+    response = client.get(f"/api/v1/workflows/{workflow_id}/models", headers=user.headers())
+    assert response.status_code == 200, response.text
+    return {m["algorithm"]: m for m in response.json()}
+
+
+def test_forecasts_searched_on_my_computer_are_scored_here(client, register, monkeypatch):
+    from app.agents.tabular import away
+    from tests.test_remote_gpu import _allow_remote
+    from tests.test_timeseries import _decide, _until_training
+
+    monkeypatch.setattr(away, "POLL_SECONDS", 0.05)
+    alice = register()
+    _, snap = _until_training(client, alice)
+    remote = snap["interrupt"]["remote"]
+    assert [o["value"] for o in remote["options"]] == ["local", "kaggle"]
+    assert "ts_ridge_lags" in remote["capable"] and "ts_naive" not in remote["capable"]
+    plan = {"models": ["ts_naive", "ts_ridge_lags"], "budget_minutes": 1, "backtest_windows": 2,
+            "where": {"ts_ridge_lags": "local"}}
+    _allow_remote(client, alice)
+    refused = _decide(client, alice, snap, expect=400, plan={**plan, "where": {"ts_naive": "local"}})
+    assert any("tunable" in d["reason"] for d in refused["error"]["details"])
+    no_runner = _decide(client, alice, snap, expect=400, plan=plan)
+    assert no_runner["error"]["code"] == "no_runner"
+
+    token = _runner(client, alice)["token"]
+    stop = threading.Event()
+    _fake_runner(token, stop)
+    try:
+        done = _decide(client, alice, snap, plan=plan)
+    finally:
+        stop.set()
+    assert done["status"] == "completed", done.get("error")
+    board = _ts_models(client, alice, done["id"])
+    ridge = board["ts_ridge_lags"]
+    assert ridge["status"] == "trained" and ridge["details"]["away"]["where"] == "local"
+    assert ridge["test_metrics"].get("mase") is not None and "interval_widths" in ridge["details"]   # scored here
+    assert "away" not in (board["ts_naive"]["details"] or {})
+    with get_sessionmaker()() as db:
+        from sqlalchemy import select
+        task = db.scalar(select(RunnerTask).where(RunnerTask.workflow_id == uuid.UUID(done["id"])))
+        assert task.status == "done" and task.target == "timeseries_search"
+        assert task.spec["rows"] == 200 - 7                           # the holdout never leaves
+
+
+def test_forecasts_searched_on_kaggle_cpu_are_scored_here(client, register, monkeypatch):
+    from app.agents.tabular import away
+    from app.api.v1 import connections as connections_api
+    from tests.test_remote_gpu import _allow_remote, _connect
+    from tests.test_timeseries import _decide, _until_training
+
+    provider = FakeProvider()
+    monkeypatch.setattr(away, "get_provider", lambda: provider)
+    monkeypatch.setattr(connections_api, "get_provider", lambda: provider)
+    monkeypatch.setattr(get_settings(), "remote_poll_seconds", 0.01)
+    alice = register()
+    _allow_remote(client, alice)
+    _connect(client, alice)
+    _, snap = _until_training(client, alice)
+    plan = {"models": ["ts_naive", "ts_ets"], "budget_minutes": 1, "backtest_windows": 2,
+            "where": {"ts_ets": "kaggle"}}
+    error = _decide(client, alice, snap, expect=400, plan=plan)
+    assert any("tick the box" in d["reason"] for d in error["error"]["details"])
+    done = _decide(client, alice, snap, plan={**plan, "remote_consent": True})
+    assert done["status"] == "completed", done.get("error")
+    ets = _ts_models(client, alice, done["id"])["ts_ets"]
+    assert ets["status"] == "trained" and ets["details"]["remote"]["where"] == "kaggle_cpu"
+    assert ets["test_metrics"].get("mase") is not None
+    assert len(provider.runs) == 1 and not any(r["gpu"] for r in provider.runs.values())

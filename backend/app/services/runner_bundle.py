@@ -14,10 +14,12 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[2]
 RUNNER_DIR = BACKEND / "runner"
 CODE_FILES = ("app/ml/train.py", "app/ml/models.py", "app/ml/hyperparams.py", "app/ml/metrics.py",
-              "app/ml/transformers.py", "app/ml/preprocess.py", "app/ml/search.py", "app/jobs/signals.py")
+              "app/ml/transformers.py", "app/ml/preprocess.py", "app/ml/search.py", "app/jobs/signals.py",
+              "app/ml/timeseries/models.py", "app/ml/timeseries/backtest.py", "app/ml/timeseries/series.py")
 PACKAGES = {"app/__init__.py": "", "app/ml/__init__.py": '"""The search code of the ML Engine server."""\n',
-            "app/jobs/__init__.py": ""}
-REQUIREMENTS = ("numpy", "pandas", "scikit-learn", "pyarrow", "optuna", "lightgbm", "xgboost", "catboost")
+            "app/jobs/__init__.py": "", "app/ml/timeseries/__init__.py": ""}
+REQUIREMENTS = ("numpy", "pandas", "scikit-learn", "pyarrow", "optuna", "lightgbm", "xgboost", "catboost", "statsmodels",
+                "scipy")
 RUNNER_FILES = ("mlengine_runner.py", "setup.ps1", "README.txt")
 
 

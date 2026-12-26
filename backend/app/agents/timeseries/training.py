@@ -10,6 +10,7 @@ the saved model, whose forecast starts right after the latest data point.
 """
 
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,11 +18,13 @@ from types import SimpleNamespace
 import numpy as np
 
 from app.agents.base import step_run
+from app.agents.tabular import away as away_search
 from app.agents.tabular import training as shared
 from app.agents.timeseries import context
 from app.core.config import get_settings
 from app.jobs import events, signals
 from app.ml import metrics as M
+from app.ml import search
 from app.ml.timeseries import backtest, bundle as ts_bundle, models as ts_models
 from app.ml.train import Result
 from app.services import tracking
@@ -29,6 +32,7 @@ from app.services.storage import get_storage
 
 
 FORECAST_TAIL = 200
+TASK_TARGET = "timeseries_search"
 
 
 def _plan(state) -> dict:
@@ -72,12 +76,37 @@ def ts_training(state) -> dict:
         cap = get_settings().training_budget_cap_seconds
         if cap:
             budget = min(budget, cap)
+        # Phase 10: models the approver sent to their own computer or Kaggle CPU search there, at the same time
+        here, local, kaggle = away_search.split(plan, todo)
+        hyperparams = plan.get("hyperparams") or {}
         trainer = backtest.TsTrainer(
-            train, ctx, backtest.TsPlan(todo, metric, plan["backtest_windows"], budget, plan.get("hyperparams") or {}),
+            train, ctx, backtest.TsPlan(here, metric, plan["backtest_windows"], budget, hyperparams),
             on_event=lambda message, level="info", data=None: events.emit_for(
                 state, message, step="ts_training", level=level, data=data),
             on_result=on_result, should_stop=lambda: signals.stop_reason(state.workflow_id))
-        results = trainer.run() if todo else {}
+        away = away_search.Away(
+            state, None, plan, metric, budget, on_result, shared._upsert, step="ts_training", kind="ts_training_plan",
+            registry=ts_models.ALGORITHMS, target=TASK_TARGET,
+            make_spec=lambda models: search.make_ts_spec(train, ctx, models, metric, plan["backtest_windows"], budget,
+                                                         hyperparams),
+            write=lambda folder, spec: search.write_ts_inputs(folder, train, spec))
+        task_id = away.start_local(local) if local else None
+        pool = ThreadPoolExecutor(max_workers=1) if kaggle else None
+        kaggle_run = pool.submit(away.run_kaggle, kaggle) if pool else None
+        try:
+            results = dict(trainer.run()) if here else {}
+            if task_id:
+                away.wait_local(task_id, local)
+            if kaggle_run:
+                kaggle_run.result()
+        except BaseException:
+            if task_id and signals.stop_reason(state.workflow_id) == "cancel":
+                away.cancel_local(task_id)        # the user pressed Stop: tell their computer too
+            raise
+        finally:
+            if pool:
+                pool.shutdown(wait=True)
+        results.update({m: None for m in local + kaggle})
 
         rows = shared.candidates(state)
         summary = {"metric": metric, "problem_type": "forecasting", "budget_minutes": plan["budget_minutes"],
@@ -139,7 +168,7 @@ def ts_evaluation(state) -> dict:
                                               "future": ts_bundle.forecast(_loaded(path), horizon)}
             shared._upsert(state, candidate.algorithm, rank=rank, test_metrics=report,
                            artifact_key=Path(path).resolve().relative_to(root).as_posix(),
-                           details={"interval_widths": widths}, finished_at=datetime.now(timezone.utc))
+                           details={**(candidate.details or {}), "interval_widths": widths}, finished_at=datetime.now(timezone.utc))
             events.emit_for(state, f"{label}: holdout {metric} {report.get(metric)}", step="ts_evaluation")
             tracked.append({"algorithm": candidate.algorithm, "label": label, "params": params,
                             "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std, "test_metrics": report,

@@ -20,3 +20,6 @@ __pycache__/
 .idea/
 # Windows service install (generated: WinSW exe, service XML, logs)
 deploy/windows/services/
+
+# Personal build diary (kept locally, not on GitHub)
+docs/PROJECT_JOURNEY.md

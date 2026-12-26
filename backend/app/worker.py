@@ -38,6 +38,21 @@ logger = logging.getLogger("app.worker")
 POLL_SECONDS = 1.0
 SWEEP_SECONDS = 30.0
 STOP_POLL_SECONDS = 1.0
+# WinSW v2 waits for the worker without a time limit once a stop command is set, so the worker
+# ends itself if the current step has not finished this long after a stop was asked for.
+FORCE_EXIT_SECONDS = 110.0
+
+
+def _force_exit_later(seconds: float) -> None:
+    def _exit() -> None:
+        logger.warning("The current step did not finish within %.0f s of the stop: exiting now; "
+                       "the job goes back to the queue and continues from its checkpoint", seconds)
+        for handler in logging.getLogger().handlers:
+            handler.flush()
+        os._exit(1)
+    timer = threading.Timer(seconds, _exit)
+    timer.daemon = True
+    timer.start()
 
 
 def _watch_stop_file(stop_file: Path) -> None:
@@ -45,6 +60,7 @@ def _watch_stop_file(stop_file: Path) -> None:
         if stop_file.exists():
             logger.info("Stop requested by the service: finishing the current step, then exiting")
             signals.SHUTDOWN.set()
+            _force_exit_later(FORCE_EXIT_SECONDS)
             return
         signals.SHUTDOWN.wait(STOP_POLL_SECONDS)
 
@@ -55,6 +71,7 @@ def _on_signal(signum, _frame) -> None:
         os._exit(1)
     logger.info("Stop signal %s: finishing the current step, then exiting", signum)
     signals.SHUTDOWN.set()
+    _force_exit_later(FORCE_EXIT_SECONDS)
 
 
 def _install_signal_handlers() -> None:

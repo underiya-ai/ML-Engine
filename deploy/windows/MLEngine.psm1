@@ -263,8 +263,17 @@ function Stop-MLService([string]$Id, [int]$WaitSeconds = 150) {
     $svc = Get-Service -Name $Id -ErrorAction SilentlyContinue
     if ($null -eq $svc -or $svc.Status -eq "Stopped") { return }
     Write-Note "Stopping $Id (up to $WaitSeconds s)"
-    Stop-Service -Name $Id -ErrorAction SilentlyContinue
-    $svc.WaitForStatus("Stopped", [TimeSpan]::FromSeconds($WaitSeconds))
+    # -NoWait: Stop-Service itself would wait without a time limit
+    Stop-Service -Name $Id -NoWait -ErrorAction SilentlyContinue
+    try {
+        $svc.WaitForStatus("Stopped", [TimeSpan]::FromSeconds($WaitSeconds))
+    } catch [System.ServiceProcess.TimeoutException] {
+        # Still stopping: end the service's process tree (a job goes back to the queue from its checkpoint)
+        Write-Warning "$Id did not stop within $WaitSeconds s: ending its processes"
+        $svcPid = (Get-CimInstance Win32_Service -Filter "Name='$Id'").ProcessId
+        if ($svcPid) { & taskkill.exe /PID $svcPid /T /F | Out-Null }
+        $svc.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(30))
+    }
 }
 
 function Wait-Health([string]$Url, [int]$Seconds = 90) {

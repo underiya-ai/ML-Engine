@@ -104,6 +104,8 @@ def test_worker_stops_cleanly_on_service_stop(tmp_path):
         output = worker.stdout.read()
         assert "Stop requested by the service" in output and "stopped" in output
         assert not pid_file.exists() and not (pid_file.parent / "Test-Worker.stop").exists()
+        log = (pid_file.parent / "stop.log").read_text(encoding="utf-8")
+        assert "stop requested for Test-Worker" in log and "has exited" in log
     finally:
         if worker.poll() is None:
             worker.kill()
@@ -128,3 +130,16 @@ def test_iis_proxy_settings_exist_in_the_arr_schema():
     line = script[script.index("-section:system.webServer/proxy"):script.index("/commit:apphost")]
     used = set(re.findall(r'"/([A-Za-z]+):', line))
     assert used and used <= known, f"unknown ARR attributes: {used - known}"
+
+
+def test_worker_ends_itself_when_a_step_does_not_finish(monkeypatch):
+    """WinSW v2 waits forever once a stop command is set: the worker must end itself after a stop."""
+    from app import worker
+
+    exits = []
+    monkeypatch.setattr(worker.os, "_exit", lambda code: exits.append(code))
+    worker._force_exit_later(0.05)
+    deadline = time.monotonic() + 5
+    while not exits and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert exits == [1]

@@ -96,10 +96,10 @@ Cloudflare Tunnel gives the laptop or server a public HTTPS address without open
 ## Day to day
 ```powershell
 Get-Service MLEngine-*                     # status
-Restart-Service MLEngine-API
+.\deploy\windows\restart.ps1                # restart all (after an env file change); not Restart-Service
 Get-Content deploy\windows\services\logs\MLEngine-Worker.out.log -Tail 50
 ```
-Stopping the worker is gentle. It finishes its current step, and the job goes back to the queue and continues from its checkpoint when the worker starts again. After 120 s it is stopped by force.
+Stopping the worker is gentle. It finishes its current step, and the job goes back to the queue and continues from its checkpoint when the worker starts again. After 110 s it ends itself, and `restart.ps1` / `upgrade.ps1` end it by force if it is still running. Plain `Restart-Service` can wait forever: WinSW v2 has no time limit once a stop command is set. Every stop request is written to `deploy\windows\services\run\stop.log`.
 
 ## Upgrade
 ```powershell

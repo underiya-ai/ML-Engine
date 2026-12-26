@@ -46,20 +46,33 @@ def alive(pid: int) -> bool:
         kernel32.CloseHandle(handle)
 
 
+def _log(control_dir: str | Path, message: str) -> None:
+    """One line in <control dir>/stop.log, so a stop that did not work can be explained later."""
+    try:
+        with open(Path(control_dir) / "stop.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()}: {message}\n")
+    except OSError:
+        pass
+
+
 def request_stop(control_dir: str | Path, service_id: str, wait_seconds: float) -> int:
     """Ask the worker to stop and wait for it. 0 = it exited (or was not running), 1 = still running."""
     stop_file, pid_file = files(control_dir, service_id)
     stop_file.parent.mkdir(parents=True, exist_ok=True)
     stop_file.write_text(str(time.time()), encoding="utf-8")
+    _log(control_dir, f"stop requested for {service_id} (waiting up to {wait_seconds:.0f} s)")
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
         try:
             pid = int(pid_file.read_text(encoding="utf-8").strip())
         except (FileNotFoundError, ValueError):
+            _log(control_dir, f"{service_id} has exited")
             return 0
         if not alive(pid):
+            _log(control_dir, f"{service_id} (pid {pid}) has exited")
             return 0
         time.sleep(0.5)
+    _log(control_dir, f"{service_id} still running after {wait_seconds:.0f} s")
     return 1
 
 
@@ -75,7 +88,11 @@ def main(argv: list[str] | None = None) -> int:
     if "-m" in argv:
         argv = argv[:argv.index("-m")]
     args, _ = parser.parse_known_args(argv)
-    return request_stop(args.control_dir, args.service_id, args.wait)
+    try:
+        return request_stop(args.control_dir, args.service_id, args.wait)
+    except Exception as e:  # the service log does not show this process: keep the reason
+        _log(args.control_dir, f"stop failed: {type(e).__name__}: {e}")
+        raise
 
 
 if __name__ == "__main__":

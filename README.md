@@ -1,36 +1,39 @@
 # ML Engine
 
-ML Engine is an autonomous machine-learning platform. Upload a CSV, explore it with automatic EDA, get AI insights, and run an agent workflow: a master orchestrator detects the kind of data and hands tabular data to a Tabular Lead Agent whose specialist sub-agents plan cleaning, encoding, scaling and features, then train, tune and compare models (scikit-learn, XGBoost, LightGBM, CatBoost) and recommend one. Data with a regular timeline goes to a Time-Series Lead Agent instead: it finds the frequency, gaps, trend and seasons, regularises the series, backtests forecasting models on the past only (ETS, SARIMA, Prophet, LightGBM / XGBoost / Ridge on lags, against naive baselines) and forecasts ahead with 80% / 95% ranges. Choose **Find unusual rows** and an Anomaly Detection Lead Agent scores every row with unsupervised detectors (Isolation Forest, LOF, One-Class SVM, Robust Covariance, ECOD, COPOD, HBOS), lets you set the cut-off on the real score distribution, explains why each flagged row stands out, and checks itself against a label only if you have one. Free text (reviews, tickets, emails) goes to an NLP Lead Agent: it masks links, emails, phone numbers and names, removes duplicates, and then predicts a label or a number (TF-IDF models that show their words, small pretrained MiniLM embeddings, or MiniLM fine-tuned on your labels), finds topics with typical texts, or, if the workspace allows sharing text with the AI provider, suggests labels for 200 texts that you check before a model labels the rest. A list of links between things (who pays whom, who follows whom) goes to a Graph Lead Agent: it joins an optional node table from another dataset, then predicts missing node labels (graph features with Logistic Regression / LightGBM / Random Forest, small GCN / GraphSAGE networks, against a label-propagation baseline), suggests new links (Adamic-Adar and other neighbour scores, pair-feature models, GraphSAGE), tested on links hidden before anything is computed, or finds communities you can name, with the most important nodes and the bridges between groups. Graph neural networks can train on a free Kaggle GPU with your own Kaggle account: only the training part of the data is uploaded (to a private dataset, deleted after the run) and the returned model is scored on this server, on data Kaggle never saw. You approve every plan and choose which models are trained. Runs execute in a background worker with a live log, a Stop button and notifications. Trained models go into a model registry (versions, staging/production), every run is tracked in MLflow when it is configured, and registered models serve predictions over an API (JSON or CSV) for signed-in users or workspace API keys. **Use as API** on the training leaderboard does it in one step: the model is registered, made the production version, and you get a key for that model only with ready-to-paste curl / Python / JavaScript code. Multi-user: every account has its own organization, workspaces and roles, and no organization can see another's data.
+ML Engine is a multi-user machine-learning platform for Windows. Upload a dataset, look at it with automatic EDA and AI insights, then run an agent workflow: agents propose every step (cleaning, features, models), you approve or edit each plan, and the platform trains, compares and serves the models. It runs without Docker or WSL.
 
 ```
 backend/    FastAPI + SQLAlchemy + LangGraph (Python 3.12)
   app/        api/v1, core, db, models, repositories, services, agents, workflows
   alembic/    database migrations
   scripts/    create_db.ps1, import_legacy_uploads.py
+  runner/     the ML Engine runner (searches on the user's own computer)
   tests/      pytest suite (needs a PostgreSQL test database)
 frontend/   React + Vite + Tailwind + TanStack Query + Zustand + Recharts
-docs/       PROJECT_JOURNEY.md, phases/PHASE_1_DESIGN.md ... PHASE_6_DESIGN.md, PHASE_7A_TIMESERIES ... PHASE_7D_GRAPH_DESIGN.md, PHASE_7R_REMOTE_GPU_DESIGN.md
+deploy/     windows/: install, upgrade, restart, backup and restore scripts
+docs/       PROJECT_JOURNEY.md, phases/PHASE_*_DESIGN.md (one design per phase)
 ```
 
-Runs on Windows with no Docker or WSL.
+## What it does
 
-## What's new (Phase 7R)
+- **EDA and insights**: a profile of every column, data quality rules, charts and AI insights, each in its own section, also without running a pipeline.
+- **One lead agent per kind of data**: a master orchestrator detects the data and hands it to the right lead agent.
 
-**Remote GPU (Kaggle)**
-- Users connect their own Kaggle account (token encrypted with DPAPI, redacted in errors)
-- Workspace switch for remote compute; GNN models (GCN/GraphSAGE) can train on a Kaggle GPU
-- Kaggle library runs in an isolated helper process; runs resume after a worker crash
-- Downloaded weights are hash-checked and every score is computed on this server
-- Fixes: Windows 260-char paths, dataset/notebook name clash (409), owner/slug notebook refs
-- Live status in the leaderboard: current step and elapsed time (no invented percent)
+| Data | Lead agent | What it does |
+|---|---|---|
+| Table | Tabular | Cleaning, encoding, scaling and features, then classification, regression or clustering with scikit-learn, XGBoost, LightGBM and CatBoost |
+| Timeline | Time series | Frequency, gaps, trend and seasons; backtests ETS, SARIMA, Prophet and lag models against naive baselines; forecasts with 80% / 95% ranges |
+| Unusual rows | Anomaly detection | Isolation Forest, LOF, One-Class SVM, ECOD, COPOD and others; you set the cut-off; it explains each flagged row |
+| Free text | NLP | Masks personal data; predicts labels with TF-IDF, MiniLM embeddings or fine-tuned MiniLM; finds topics; suggests labels with AI only if allowed |
+| Links between things | Graph | Predicts node labels, suggests new links, finds communities |
+| ZIP of images | Vision | Checks images and copies, trains on pretrained DINOv2 / ResNet features, optional fine-tuning |
 
-**Other changes**
-- AI Insights depend on the kind of data (table, time series, text, network)
-- Notifications moved into the Approvals page
-- Missing labels no longer become a "nan" class
-- The approval panel is hidden once a decision is queued
-- Datasets can be deleted from their tile; refused while a pipeline on it is running
-- Setup script fixes for create_db.ps1
+- **You stay in control**: every plan waits for your approval, you choose the models and can set their hyperparameters, and no agent can remove the target or leak test data into training.
+- **Training anywhere, scored here**: the heavy part of training can run on your own computer (the ML Engine runner) or on your own Kaggle account (CPU, or a free GPU for neural networks) instead of the server. The hidden test data never leaves the server, and every final score is computed there.
+- **Honest results**: a live log, a Stop button, real progress only, a leaderboard scored on hidden test rows, and a recommendation.
+- **Models and API**: a model registry (versions, staging, production), MLflow tracking, drift checks, and prediction over an API (JSON or CSV). **Use as API** gives one model its own key and ready-to-paste code.
+- **Ready for other people**: organizations, workspaces and roles, sign-up with admin approval, email invites and password reset, limits per organization, and a virus scan of uploads.
+- **Production on Windows**: Windows services, IIS, nightly backups and a restore check (see `deploy/windows`).
 
 ## First-time setup (PowerShell)
 
@@ -180,7 +183,15 @@ cd backend
 python -m pytest
 ```
 
-LLM agents are replaced by deterministic fakes, so the tests cost nothing and run offline. They cover authentication, refresh-token rotation and reuse detection, tenant isolation, roles, uploads, EDA, and a workflow that pauses for approval, survives a restart, and then completes. Phase 2 adds dataset versions (hashing, encoding detection, duplicates, lineage, Parquet outputs, migration backfill), saved profiles (compute once, refresh, concurrent requests) and every data quality rule. Phase 3 adds the LLM gateway (retries, repair, provider fallback), agent validation and fallbacks, a hostile LLM that tries to change the target, modality routing (time series, images), the review step with target selection, agent run history, legacy runs, and outputs that stay visible while a run is paused or after it fails. Phase 4 adds a human gate before every executor (restart at every gate), approval records, plan edits validated by the same rules as agents (400 with reasons), reject = cancelled with earlier versions kept, retry from checkpoint without re-running finished agents, stale-run detection, approval expiry and tenant isolation of approvals. Phase 6 adds the model registry (versions, duplicate and problem-type checks, one production version per model, admin-only production), the model card and download, JSON and CSV prediction with input validation and engineered features recomputed from raw columns, API keys (create, use, revoke, no access to other tenants), a tampered model file being refused, and MLflow tracking (runs, metrics and model files logged; a tracking failure never fails training). Phase 5 adds the job queue (claim, heartbeat, a dead worker's job requeued, attempt limit, Stop while queued or running, shutdown), the live log, and training: the training approval and its validation, classification / regression / clustering leaderboards with holdout metrics and saved models, preprocessing fitted on the training split only, the size-based shortlist, retry keeping finished models, Stop during training, and a recommendation LLM that invents numbers being rejected. Phase 7a adds time series: frequency detection on every calendar (daily to yearly, month ends, anchored quarters), gap filling, backtest windows that never train on the future, the forecasting metrics and intervals, every forecaster fitting and surviving a pickle round trip, routing a timeline to the Time-Series agent (and back to tabular on request), the review / cleaning / training approvals with their validation, choosing one series of several, the cleaned series as a new version, and a registered forecaster serving `/forecast`. Phase 7b adds anomaly detection: percentiles and threshold suggestions from the real score distribution, label metrics (PR-AUC, ROC-AUC, precision@k) and stability without a label, rule-based reasons, every detector ranking planted anomalies on top and surviving a pickle round trip, the label split off before anything is fit, the label never allowed as a feature, the four approvals, no accuracy-type number without a label, the scored rows as a new version, and a registered detector scoring new rows over JSON and CSV. Phase 7c adds text: masking of links, emails and phone numbers (never dates or amounts) that survives cleaning twice, the language guess, TF-IDF models training through the shared trainer and explaining themselves in whole words, contrastive pairs, topics finding planted groups, the spread labelling sample and agreement, embeddings cached on disk and fine-tuning (both with the real MiniLM when it is installed, skipped otherwise), routing free text to the NLP agent, duplicates always removed for prediction, models that need a missing language model refused, the target never an extra column, a different topic count with or without names, AI labelling refused while sharing is off (and only admins can turn it on), the human's labels winning over the AI's, and no text row reaching the LLM while sharing is off. Phase 7d adds graphs: duplicate and reversed edges merged, edge-list routing that needs shared ids (dates, cities, ratings or prices never count), link-prediction test edges removed before any feature and negatives that are never edges, the newest edges as the test set when there is a time column, holdout labels never reaching label propagation or the GNN, models beating chance on planted groups, node-table ids that must be unique (counts never match as ids), node tables from another workspace refused, the label never a feature, community names never repeated, a new run never starting on a graph result table, the four approvals, and registered node and link models answering `/predict` (unknown node = 400). Phase 7R adds remote GPU training against an offline fake of Kaggle that really runs the training script: the token encrypted with DPAPI and never returned or logged, the Kaggle library never loaded in the server (its helper process gets only the user's credentials and an empty home), the three locks (workspace switch, the approver's own account, consent), only training labels and training edges uploaded, the weights loaded without pickle and scored here, tampered weights refused, errors with advice, Stop and cleanup deleting the run and the data, and a retry after a crash polling the same run instead of starting again. Tests run jobs inline (`RUN_JOBS_INLINE=true`) and cap the training budget at 3 seconds.
+LLM agents are replaced by deterministic fakes, so the tests cost nothing and run offline. Jobs run inline (`RUN_JOBS_INLINE=true`) and the training budget is capped at 3 seconds. The tests cover:
+
+- **Accounts and tenants**: authentication, refresh-token rotation and reuse detection, roles, tenant isolation, sign-up approval, invites, limits.
+- **Data**: uploads, EDA, dataset versions, saved profiles, every data quality rule, image ZIP layouts.
+- **Agents and approvals**: the LLM gateway and its fallbacks, a hostile LLM that tries to change the target, routing to each lead agent, every approval gate and its validation, retry from a checkpoint.
+- **Jobs**: the queue, heartbeats, a dead worker's job requeued, Stop while queued or running, the worker stop.
+- **Training**: every lead agent end to end, preprocessing fitted on the training split only, no future data in time-series backtests, test edges and holdout labels hidden in graphs.
+- **Remote compute**: Kaggle against an offline fake (encrypted token, isolated helper, only training data uploaded, weights loaded without pickle and scored here) and the local runner (token, claim, requeue, refused results, both paths).
+- **Models and API**: the registry, prediction over JSON and CSV, API keys scoped to one model, a tampered model file refused, MLflow tracking that never fails a training, drift.
 
 ## Sections
 

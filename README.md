@@ -12,6 +12,20 @@ Upload a dataset. AI agents plan every step. You approve. The platform trains, t
 
 ---
 
+## About the platform
+
+ML Engine is a machine-learning platform for teams. You upload your data, and AI agents do the work a data scientist would do: they explore the data, clean it, choose models, train them and explain the result. **You stay in charge**: every step waits for your approval, and you can change or reject any plan.
+
+| | |
+|---|---|
+| **Who it is for** | People who have data but no time to write ML code, and teams who want to see and approve every step |
+| **What goes in** | A CSV (tables, dates, text, links between things) or a ZIP of images |
+| **What comes out** | A tested model, a clear report, and an API key to use the model from any app |
+| **What makes it safe** | Your original file never changes, the target column is protected, and models are scored on rows they never saw |
+| **Where it runs** | On a Windows server, with heavy training optionally on your own computer or your own Kaggle account |
+
+---
+
 ## How it works
 
 ```mermaid

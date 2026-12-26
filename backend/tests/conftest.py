@@ -24,6 +24,8 @@ os.environ["STORAGE_ROOT"] = tempfile.mkdtemp(prefix="aml-", dir=_short_temp)
 os.environ["RATE_LIMIT_ENABLED"] = "false"
 os.environ["TRAINING_BUDGET_CAP_SECONDS"] = "3"  # training tests stay fast
 os.environ["RUN_JOBS_INLINE"] = "true"  # jobs run inside the request; worker tests switch it off
+os.environ["SIGNUP_MODE"] = "open"   # Phase 9 tests switch it to approval / closed
+os.environ["MALWARE_SCAN"] = "off"   # Phase 9 tests use a fake scanner
 
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402

@@ -2,11 +2,12 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import DbSession, client_ip, require
 from app.core.errors import BadRequest, Conflict, NotFound
-from app.models import Project, Workspace
+from app.models import PredictionSample, Project, RegisteredModel, Workspace
 from app.repositories.tenant import ProjectRepository, TenantContext, WorkspaceRepository
 from app.schemas.common import Page
 from app.schemas.tenancy import ProjectIn, ProjectOut, WorkspaceIn, WorkspaceOut, WorkspaceUpdate
@@ -71,6 +72,14 @@ def update_workspace(workspace_id: uuid.UUID, body: WorkspaceUpdate, request: Re
         audit.record(db, "workspace.remote_compute", user_id=ctx.user.id, organization_id=ctx.organization_id,
                      resource_type="workspace", resource_id=ws.id, ip=client_ip(request),
                      details={"enabled": body.remote_compute})
+    if body.log_prediction_inputs is not None and body.log_prediction_inputs != ws.log_prediction_inputs:
+        ws.log_prediction_inputs = body.log_prediction_inputs
+        audit.record(db, "workspace.log_prediction_inputs", user_id=ctx.user.id,
+                     organization_id=ctx.organization_id, resource_type="workspace", resource_id=ws.id,
+                     ip=client_ip(request), details={"enabled": body.log_prediction_inputs})
+        if not body.log_prediction_inputs:  # switching it off also forgets the rows kept so far
+            db.execute(delete(PredictionSample).where(PredictionSample.model_id.in_(
+                select(RegisteredModel.id).where(RegisteredModel.workspace_id == ws.id))))
     _commit_unique(db, "A workspace with this name already exists")
     return ws
 

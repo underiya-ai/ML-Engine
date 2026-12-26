@@ -11,11 +11,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import BadRequest, Conflict, NotFound
+from app.core.errors import BadRequest, Conflict, NotFound, QuotaExceeded
 from app.core.json_utils import to_jsonable
 from app.models import Dataset, DatasetVersion, Job, Workflow
 from app.repositories.tenant import DatasetRepository, DatasetVersionRepository, TenantContext
-from app.services import audit, image_zip, versions
+from app.services import audit, image_zip, malware, usage, versions
 from app.services.storage import dataset_prefix, get_storage, workflow_prefix
 from app.services.tabular_io import choose_encoding, file_stats, read_table
 
@@ -69,8 +69,27 @@ def upload(
 
     settings = get_settings()
     limit_mb = settings.image_zip_max_upload_mb if is_zip else settings.max_upload_mb   # Phase 7e3: bigger image ZIPs
-    stats = storage.save_stream(key, stream, limit_mb * 1024 * 1024)
+    max_bytes = usage.upload_allowance(db, ctx.organization_id, limit_mb * 1024 * 1024)
+    try:
+        stats = storage.save_stream(key, stream, max_bytes)
+    except BadRequest as e:
+        storage.delete_prefix(prefix)
+        if e.code == "file_too_large" and max_bytes < limit_mb * 1024 * 1024:
+            raise QuotaExceeded("Not enough storage left for this file in your organization. Delete datasets or "
+                                "models you no longer need, or ask the platform admin for more space.") from e
+        raise
     uploaded_bytes = stats.size
+    try:  # Phase 9: Microsoft Defender looks at the file before anything reads it
+        scan = malware.scan(storage.path(key))
+    except malware.MalwareFound:
+        storage.delete_prefix(prefix)
+        audit.record(db, "dataset.malware_refused", user_id=ctx.user.id, organization_id=ctx.organization_id,
+                     details={"name": display_name, "size_bytes": stats.size, "sha256": stats.sha256}, ip=ip)
+        db.commit()
+        raise
+    except malware.ScanUnavailable:
+        storage.delete_prefix(prefix)
+        raise
 
     images_report = None
     try:
@@ -112,7 +131,8 @@ def upload(
 
     audit.record(db, "dataset.upload", user_id=ctx.user.id, organization_id=ctx.organization_id,
                  resource_type="dataset", resource_id=dataset.id,
-                 details={"name": display_name, "size_bytes": stats.size, "sha256": stats.sha256,
+                 details={"name": display_name, "size_bytes": uploaded_bytes, "sha256": stats.sha256,
+                          "malware_scan": scan.status,
                           "encoding": encoding, "duplicate_of": str(duplicate.id) if duplicate else None,
                           **({"images": images_report} if images_report else {})},
                  ip=ip)

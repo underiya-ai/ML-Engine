@@ -23,7 +23,8 @@ $state = Read-InstallState $p.State
 $prefix = $state.prefix
 
 Write-Step "Services"
-foreach ($id in @("$prefix-Worker", "$prefix-API", "$prefix-MLflow")) {
+$workers = @(Get-Service -Name "$prefix-Worker*" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+foreach ($id in @($workers + @("$prefix-API", "$prefix-MLflow"))) {
     if (Get-Service -Name $id -ErrorAction SilentlyContinue) { Remove-WinSWService $p.Services $id; Write-Note "Removed $id" }
 }
 

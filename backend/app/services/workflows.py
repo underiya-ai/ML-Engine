@@ -33,7 +33,7 @@ from app.db.session import get_sessionmaker
 from app.jobs import events, queue, signals
 from app.models import AgentRun, ApprovalRequest, Dataset, DatasetVersion, Job, Notification, Workflow
 from app.repositories.tenant import TenantContext, WorkflowRepository
-from app.services import audit, versions
+from app.services import audit, usage, versions
 from app.services.storage import dataset_prefix, get_storage
 from app.workflows.runtime import get_graph
 from app.agents.approval_gates import GATE_NODES
@@ -286,7 +286,7 @@ def _run(db: Session, workflow: Workflow, payload) -> str:
 
 # --- jobs ------------------------------------------------------------------------
 
-def dispatch(db: Session, workflow: Workflow, payload: dict) -> Job:
+def dispatch(db: Session, workflow: Workflow, payload: dict, queue_name: str = "default") -> Job:
     """
     Queue the next piece of work and commit. payload: {"input": state} (start),
     {"resume": {interrupt_id: value}} (a decision) or {"continue": true} (retry).
@@ -295,7 +295,7 @@ def dispatch(db: Session, workflow: Workflow, payload: dict) -> Job:
         raise Conflict("This workflow already has work queued or running")
     workflow.status = "queued"
     workflow.error = None
-    job = queue.enqueue(db, workflow, payload)
+    job = queue.enqueue(db, workflow, payload, queue=queue_name)
     db.commit()
     if get_settings().run_jobs_inline:
         with get_sessionmaker()() as job_db:
@@ -388,6 +388,7 @@ def start(db: Session, ctx: TenantContext, dataset: Dataset, version: DatasetVer
                          f"{'node' if version.label == 'graph_nodes' else 'suggested link'}), not an edge list. "
                          f"Start the graph run on version {edges.version} instead.", code="result_version")
 
+    usage.check_daily_runs(db, ctx.organization_id)
     target_column = (target_column or "").strip() or None
     if target_column and target_column not in versions.column_names(version):
         raise BadRequest(f"Target column '{target_column}' not found in version {version.version}",

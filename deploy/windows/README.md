@@ -56,10 +56,42 @@ Running it again re-installs with the same options.
 | `-EnvFile` | (repo `.env` files) | an extra env file, read last (`MLENGINE_ENV_FILE`) |
 | `-BackupDir`, `-BackupTime`, `-BackupKeepDays` | none, 02:00, 7 | nightly backup |
 | `-MlflowPython`, `-MlflowStore`, `-MlflowPort` | none | also run an MLflow server (needs a venv with `mlflow`) |
+| `-Workers` | 1 | number of CPU worker services (1-8); the CPU cores are shared between them (`WORKER_CPUS`) |
+| `-RemoteWorker` | off | one extra light worker only for Kaggle GPU jobs, which mostly wait, so they never hold up CPU training |
 | `-SkipIis`, `-SkipFrontendBuild` | | skip those steps |
 | `-DryRun -OutDir <folder>` | | only write the service files and web.config to look at |
 
 **After installing:** connect Kaggle accounts again in the app. Tokens are encrypted (DPAPI) for the Windows account that saved them, and the services run as `mlengine-svc`.
+
+## Going live for free (Cloudflare Tunnel)
+Cloudflare Tunnel gives the laptop or server a public HTTPS address without opening any port on the router.
+
+1. Install `cloudflared` from Cloudflare's site (Windows `.msi`).
+2. Quick test, no account needed (a random `*.trycloudflare.com` address that changes on every start):
+   ```powershell
+   cloudflared tunnel --url http://127.0.0.1:8080
+   ```
+   Use `127.0.0.1`, not `localhost`: uvicorn trusts forwarded client addresses only from 127.0.0.1, and `localhost` can resolve to `::1`.
+3. Fixed address: add your domain to a free Cloudflare account, then in **Zero Trust → Networks → Tunnels** create a tunnel, run the `cloudflared service install <token>` line it shows (as administrator), and add a public hostname (for example `ml.yourdomain.com`) pointing to `http://127.0.0.1:8080`.
+4. Before you share the address, set these in the env file the services read, then restart the services:
+   ```ini
+   ENVIRONMENT=production
+   PUBLIC_BASE_URL=https://ml.yourdomain.com
+   COOKIE_SECURE=true
+   SIGNUP_MODE=approval        # open | approval | closed
+   MALWARE_SCAN=required       # refuse uploads when Windows Defender cannot scan
+   SMTP_HOST=smtp.gmail.com    # or smtp-relay.brevo.com
+   SMTP_PORT=587
+   SMTP_USERNAME=you@gmail.com
+   SMTP_PASSWORD=<an app password, only in this file>
+   SMTP_FROM=ML Engine <you@gmail.com>
+   ```
+   `python -m scripts.check_deploy` warns about anything still unsafe.
+5. Make your own account a platform admin if it is not one already (the first account always is):
+   `python -m scripts.platform_admin you@example.com`
+6. Keep the machine awake: Settings → System → Power → Sleep = Never (when plugged in).
+
+**Default limits per organization** (change them in the env file): `ORG_STORAGE_LIMIT_GB=5`, `ORG_MAX_RUNNING_JOBS=1`, `ORG_MAX_RUNS_PER_DAY=20`, `API_KEY_PER_MINUTE=60`, `API_KEY_PER_DAY=10000`.
 
 ## Day to day
 ```powershell

@@ -20,6 +20,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.errors import BadRequest, Conflict
 from app.models import Dataset, DatasetProfile, DatasetVersion
 from app.repositories.tenant import TenantContext
@@ -32,6 +33,8 @@ from app.services.storage import dataset_prefix, get_storage
 logger = logging.getLogger(__name__)
 
 STALE_RUNNING_AFTER = timedelta(minutes=15)
+# AI insights stay in the request: they read the EDA result and ask the LLM (no heavy computing)
+WORKER_KINDS = ("eda", "quality", "report")
 UNIQUE_CONSTRAINT = "uq_dataset_profiles_version_kind_target_analyzer"
 
 
@@ -161,9 +164,36 @@ def get_or_compute(
         db.refresh(latest)
         if latest.status == "completed" and not refresh:
             return latest  # someone else finished computing in the meantime
+        if latest.status == "running" and on_worker(version, kind):
+            return latest  # a worker is computing it; the page asks again until it is done
         raise Conflict("This analysis is already being computed; try again in a few seconds",
                        code="profile_in_progress")
 
+    if on_worker(version, kind):
+        from app.jobs import queue
+        queue.enqueue_profile(db, version.organization_id, {
+            "profile_id": str(profile_id), "dataset_id": str(dataset.id), "version_id": str(version.id),
+            "kind": kind, "target": target})
+        db.commit()
+        logger.info("Queued %s profile for dataset %s v%s on a worker", kind, dataset.id, version.version)
+        profile = db.get(DatasetProfile, profile_id)
+        db.refresh(profile)
+        return profile
+    return compute_claimed(db, dataset, version, kind, target, profile_id)
+
+
+def on_worker(version: DatasetVersion, kind: str) -> bool:
+    """Big files are analysed by a worker, so the request never runs into a time-out (Phase 9)."""
+    settings = get_settings()
+    if settings.run_jobs_inline or kind not in WORKER_KINDS:
+        return False
+    return (version.size_bytes or 0) > settings.profile_inline_max_mb * 1024 * 1024
+
+
+def compute_claimed(db: Session, dataset: Dataset, version: DatasetVersion, kind: str, target: str,
+                    profile_id: uuid.UUID) -> DatasetProfile:
+    """Compute a profile row this caller has claimed (status 'running'), in the request or on a worker."""
+    analyzer = ANALYZERS[kind]
     logger.info("Computing %s profile for dataset %s v%s (target=%r)", kind, dataset.id, version.version, target)
     try:
         result, artifact_key = analyzer.compute(dataset, version, target or None)
@@ -210,3 +240,23 @@ def to_out(profile: DatasetProfile, version: DatasetVersion) -> dict:
 def artifact_path(db: Session, profile_id: uuid.UUID):
     profile = db.get(DatasetProfile, profile_id)
     return get_storage().path(profile.artifact_key)
+
+
+def run_job(job) -> str:
+    """Worker: compute the profile named in a 'profile' job. Returns the job's final status."""
+    from app.db.session import get_sessionmaker
+    payload = job.payload
+    with get_sessionmaker()() as db:
+        profile = db.get(DatasetProfile, uuid.UUID(payload["profile_id"]))
+        version = db.get(DatasetVersion, uuid.UUID(payload["version_id"]))
+        dataset = db.get(Dataset, uuid.UUID(payload["dataset_id"]))
+        if profile is None or version is None or dataset is None:
+            return "cancelled"  # the dataset was deleted meanwhile
+        if profile.status != "running":
+            return "succeeded"  # already finished (a retried job)
+        try:
+            compute_claimed(db, dataset, version, payload["kind"], payload.get("target") or "", profile.id)
+        except Exception:  # the row already says failed, with the error, for the page
+            logger.exception("Profile job %s failed", job.id)
+            return "failed"
+    return "succeeded"

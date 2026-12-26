@@ -343,6 +343,8 @@ def predict(db: Session, caller: Caller, model_id: uuid.UUID, number: int | None
         raise BadRequest("This is a forecasting model: use /forecast with a horizon", code="use_forecast")
     started = time.perf_counter()
     result = inference.predict(_load(version), frame)
+    from app.services import monitoring  # Phase 9: kept only when the workspace allows it
+    monitoring.keep_samples(db, caller.workspace_id, model, frame)
     return _record(db, caller, model, version, rows=len(frame), started=started, batch=batch), result
 
 

@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
 from sqlalchemy import func, select
 
 from app.api.deps import CurrentUser, DbSession, Tenant, client_ip, require
@@ -9,7 +9,7 @@ from app.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from app.models import Organization, OrganizationMember, User
 from app.repositories.tenant import TenantContext
 from app.schemas.tenancy import AddMemberRequest, MemberOut, OrganizationOut, UpdateMemberRequest
-from app.services import audit
+from app.services import accounts, audit, email
 
 
 router = APIRouter(prefix="/organizations", tags=["Organizations"])
@@ -144,3 +144,38 @@ def remove_member(
     audit.record(db, "member.remove", user_id=ctx.user.id, organization_id=org_id, resource_type="user",
                  resource_id=user_id, ip=client_ip(request))
     db.commit()
+
+
+@router.get("/{org_id}/invites")
+def list_invites(org_id: uuid.UUID, ctx: Annotated[TenantContext, Depends(require("member:manage"))], db: DbSession):
+    _members_ctx(org_id, ctx)
+    return accounts.pending_invites(db, org_id)
+
+
+@router.post("/{org_id}/invites", status_code=status.HTTP_201_CREATED)
+def invite_member(
+    org_id: uuid.UUID,
+    body: AddMemberRequest,
+    request: Request,
+    background: BackgroundTasks,
+    ctx: Annotated[TenantContext, Depends(require("member:manage"))],
+    db: DbSession,
+):
+    """Email a one-time link (7 days). New people create their account from it, already approved."""
+    _members_ctx(org_id, ctx)
+    if not email.configured():
+        raise BadRequest("Email is not set up on this server (SMTP_HOST, SMTP_FROM)", code="email_not_configured")
+    token = accounts.create_invite(db, org_id, ctx.user, body.email, body.role, client_ip(request))
+    org = db.get(Organization, org_id)
+    db.commit()
+    background.add_task(email.invite, body.email.lower(), token, org.name, ctx.user.full_name, body.role)
+    return {"status": "sent", "email": body.email.lower(), "role": body.role}
+
+
+@router.delete("/{org_id}/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)
+def cancel_invite(org_id: uuid.UUID, invite_id: uuid.UUID,
+                  ctx: Annotated[TenantContext, Depends(require("member:manage"))], db: DbSession):
+    _members_ctx(org_id, ctx)
+    accounts.cancel_invite(db, org_id, invite_id)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Cookie, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Cookie, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DbSession, client_ip
@@ -7,7 +8,9 @@ from app.core.errors import Unauthorized
 from app.core.permissions import permissions_for
 from app.core.rate_limit import limiter
 from app.models import Organization, OrganizationMember
-from app.schemas.auth import LoginRequest, MembershipOut, MeResponse, RegisterRequest, TokenResponse, UserOut
+from app.schemas.auth import (AcceptInviteRequest, AuthConfig, ForgotPasswordRequest, LoginRequest, MembershipOut,
+                              MeResponse, PendingSignup, RegisterRequest, ResetPasswordRequest, TokenResponse, UserOut)
+from app.services import accounts, email
 from app.services import auth as auth_service
 
 
@@ -37,11 +40,30 @@ def _token_response(response: Response, user, tokens: dict) -> TokenResponse:
     )
 
 
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+@router.get("/config", response_model=AuthConfig)
+def auth_config():
+    """What the login page may offer: sign-up (open / approval / closed) and email links."""
+    return AuthConfig(signup_mode=get_settings().signup_mode, email_enabled=email.configured())
+
+
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED,
+             responses={202: {"model": PendingSignup}})
 @limiter.limit("10/hour")
-def register(request: Request, response: Response, body: RegisterRequest, db: DbSession):
+def register(request: Request, response: Response, body: RegisterRequest, db: DbSession,
+             background: BackgroundTasks):
     ip = client_ip(request)
-    user = auth_service.register(db, email=body.email, password=body.password, full_name=body.full_name, ip=ip)
+    first = accounts.is_first_account(db)
+    approval = "approved" if first else accounts.signup_status(db)
+    user = auth_service.register(db, email=body.email, password=body.password, full_name=body.full_name, ip=ip,
+                                 approval_status=approval, platform_admin=first)
+    if approval == "pending":
+        admins = accounts.platform_admin_emails(db)
+        db.commit()
+        for admin in admins:
+            background.add_task(email.new_signup, admin, user.email, user.full_name)
+        return JSONResponse(PendingSignup(message=(
+            "Thanks! Your account is waiting for approval. You will get an email when it is ready.")).model_dump(),
+            status_code=status.HTTP_202_ACCEPTED)
     tokens = auth_service.issue_tokens(db, user, user_agent=request.headers.get("user-agent"), ip=ip)
     db.commit()
     return _token_response(response, user, tokens)
@@ -70,6 +92,41 @@ def refresh(
     user, tokens = auth_service.rotate_refresh_token(
         db, aml_refresh, user_agent=request.headers.get("user-agent"), ip=client_ip(request)
     )
+    db.commit()
+    return _token_response(response, user, tokens)
+
+
+@router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("5/hour")
+def forgot_password(request: Request, body: ForgotPasswordRequest, db: DbSession, background: BackgroundTasks):
+    """Always the same answer, so nobody can find out which emails have an account."""
+    token = accounts.forgot_password(db, body.email, client_ip(request))
+    db.commit()
+    if token:
+        background.add_task(email.password_reset, body.email.strip().lower(), token)
+    return {"status": "sent", "message": "If this email has an account, a reset link is on its way."}
+
+
+@router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("10/hour")
+def reset_password(request: Request, body: ResetPasswordRequest, db: DbSession):
+    accounts.reset_password(db, body.token, body.password, client_ip(request))
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/invites/{token}")
+@limiter.limit("30/hour")
+def invite_details(request: Request, token: str, db: DbSession):
+    return accounts.invite_info(db, token)
+
+
+@router.post("/invites/accept", response_model=TokenResponse)
+@limiter.limit("10/hour")
+def accept_invite(request: Request, response: Response, body: AcceptInviteRequest, db: DbSession):
+    ip = client_ip(request)
+    user = accounts.accept_invite(db, body.token, body.password, body.full_name, ip)
+    tokens = auth_service.issue_tokens(db, user, user_agent=request.headers.get("user-agent"), ip=ip)
     db.commit()
     return _token_response(response, user, tokens)
 

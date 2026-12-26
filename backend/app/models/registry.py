@@ -108,3 +108,20 @@ class PredictionRequest(IdMixin, TimestampMixin, Base):
     rows: Mapped[int] = mapped_column(Integer)
     latency_ms: Mapped[float] = mapped_column(Float)
     batch: Mapped[bool] = mapped_column(default=False, server_default="false")
+
+
+class PredictionSample(IdMixin, TimestampMixin, Base):
+    """
+    One input row sent to a model, kept only when the workspace allows it (log_prediction_inputs),
+    and only the newest PREDICTION_SAMPLE_ROWS per model: the 'current' data of a drift report.
+    """
+
+    __tablename__ = "prediction_samples"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), index=True
+    )
+    model_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("registered_models.id", ondelete="CASCADE"), index=True
+    )
+    record: Mapped[dict] = mapped_column(JSONB)

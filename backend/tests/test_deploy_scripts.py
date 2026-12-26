@@ -47,7 +47,7 @@ def test_install_dry_run_writes_safe_service_files(tmp_path):
     worker = ET.parse(tmp_path / "MLEngine-Worker.xml").getroot()
     run_dir = str(PROJECT_DIR / "deploy" / "windows" / "services" / "run")
     control = f'--service-id MLEngine-Worker --control-dir "{run_dir}"'
-    assert worker.findtext("arguments") == f"-m app.worker {control}"
+    assert worker.findtext("arguments") == f"-m app.worker --queue all {control}"
     stop = worker.findtext("stoparguments")
     # Runs by full path, isolated: no working folder or env needed
     assert stop.startswith(f'-I "{BACKEND_DIR / "app" / "jobs" / "service_control.py"}" --stop {control}')

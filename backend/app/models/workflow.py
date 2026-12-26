@@ -44,6 +44,8 @@ class Workflow(IdMixin, TimestampMixin, Base):
     modality: Mapped[str | None] = mapped_column(String(30))
     routing: Mapped[dict | None] = mapped_column(JSONB)  # scores + evidence per modality
     retry_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # stage -> id of an existing version that this run produced again (same parent, same bytes)
+    reused_versions: Mapped[dict | None] = mapped_column(JSONB)
 
     created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

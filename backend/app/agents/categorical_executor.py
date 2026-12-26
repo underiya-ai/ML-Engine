@@ -47,6 +47,11 @@ def categorical_handling_node(state):
         if method == "keep":
             continue
 
+        if method == "drop":            # removed by the user at the encoding approval
+            df = df.drop(columns=[column])
+            changes.append({"column": column, "method": "drop"})
+            continue
+
         # One-hot encoding
         if method == "one_hot":
 

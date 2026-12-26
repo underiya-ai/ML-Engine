@@ -39,6 +39,17 @@ def workspace_allows(state) -> bool:
     return bool(allowed)
 
 
+def live_payload(db: Session, workspace_id, payload):
+    """A gate payload with today's workspace switch: the payload was saved when the gate opened, and an
+    admin may have turned Remote GPU on (or off) since then. The decision is checked again anyway."""
+    remote = (payload or {}).get("remote") if isinstance(payload, dict) else None
+    if not isinstance(remote, dict):
+        return payload
+    enabled = bool(db.scalar(select(Workspace.remote_compute).where(Workspace.id == workspace_id)))
+    return {**payload, "remote": {**remote, "workspace_enabled": enabled,
+                                  "off_reason": None if enabled else REMOTE_OFF}}
+
+
 def connection(db: Session, organization_id, user_id, provider: str = PROVIDER) -> ComputeConnection | None:
     return db.scalar(select(ComputeConnection).where(ComputeConnection.organization_id == organization_id,
                                                      ComputeConnection.user_id == user_id,

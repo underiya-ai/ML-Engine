@@ -300,7 +300,7 @@ const ACTION_LABEL = {
   transform_skewness: "Skewness",
   drop_column: "Drop column",
 };
-const METHOD_LABEL = { iqr_clip: "clip to IQR fences", log1p: "log(1 + x)" };
+const METHOD_LABEL = { iqr_clip: "clip to IQR fences", log1p: "log(1 + x)", drop_column: "drop the column" };
 
 function CleaningEditor({ payload, decide, footer }) {
   const steps = payload.steps || [];
@@ -333,7 +333,7 @@ function CleaningEditor({ payload, decide, footer }) {
   return (
     <Card
       title="Approve the cleaning plan"
-      subtitle={`Nothing is cleaned until you approve. Change a method or switch a step off; column removal was decided at review. Data: ${payload.rows ?? "?"} rows × ${payload.columns ?? "?"} columns.`}
+      subtitle={`Nothing is cleaned until you approve. Change a method, choose "drop the column" to remove a column instead of fixing it, or switch a step off. Data: ${payload.rows ?? "?"} rows × ${payload.columns ?? "?"} columns.`}
       className="approval-card"
     >
       <PlanHeader payload={payload} />
@@ -353,7 +353,7 @@ function CleaningEditor({ payload, decide, footer }) {
             {steps.map((step) => {
               const now = current(step);
               return (
-                <tr key={step.index} className={now.enabled ? "" : "row-disabled"}>
+                <tr key={step.index} className={!now.enabled ? "row-disabled" : now.method === "drop_column" && step.action !== "drop_column" ? "row-dropped" : ""}>
                   <td>
                     <input
                       type="checkbox"
@@ -395,7 +395,13 @@ function CleaningEditor({ payload, decide, footer }) {
                       <span className="muted">{step.method || "—"}</span>
                     )}
                   </td>
-                  <td className="text-sm">{step.impact}</td>
+                  <td className="text-sm">
+                    {now.method === "drop_column" && step.action !== "drop_column" ? (
+                      <span className="font-medium">✕ column removed (with its other steps)</span>
+                    ) : (
+                      step.impact
+                    )}
+                  </td>
                   <td className="muted text-sm">{step.reason}</td>
                 </tr>
               );
@@ -425,6 +431,7 @@ const METHOD_HELP = {
   minmax: "range 0..1",
   maxabs: "range -1..1, keeps zeros",
   keep: "leave as is",
+  drop: "remove the column",
 };
 
 function MethodEditor({ payload, decide, footer }) {
@@ -433,6 +440,7 @@ function MethodEditor({ payload, decide, footer }) {
   useEffect(() => setMethods({}), [payload]);
   const isEncoding = payload.kind === "encoding_plan";
   const changed = Object.entries(methods).filter(([col, m]) => actions.find((a) => a.column === col)?.method !== m);
+  const dropped = changed.filter(([, m]) => m === "drop").length;
   const newColumns = actions.reduce((sum, a) => {
     const method = methods[a.column] ?? a.method;
     const unique = a.evidence?.unique || 0;
@@ -453,8 +461,8 @@ function MethodEditor({ payload, decide, footer }) {
       title={isEncoding ? "Approve the encoding plan" : "Approve the scaling plan"}
       subtitle={
         isEncoding
-          ? "Each categorical column gets one method. Nothing is encoded until you approve."
-          : "Each numeric column gets one scaler (fitted on this data). Nothing is scaled until you approve."
+          ? "Each categorical column gets one method, or choose drop to remove a column you do not need. Nothing is encoded until you approve."
+          : "Each numeric column gets one scaler (fitted on this data), or choose drop to remove a column you do not need. Nothing is scaled until you approve."
       }
       className="approval-card"
     >
@@ -474,7 +482,7 @@ function MethodEditor({ payload, decide, footer }) {
               const method = methods[a.column] ?? a.method;
               const e = a.evidence || {};
               return (
-                <tr key={a.column} className={method !== a.method ? "row-selected" : ""}>
+                <tr key={a.column} className={method === "drop" ? "row-dropped" : method !== a.method ? "row-selected" : ""}>
                   <td>
                     <strong>{a.column}</strong>
                   </td>
@@ -504,7 +512,7 @@ function MethodEditor({ payload, decide, footer }) {
       {footer(
         changed.length ? "Approve with my changes" : "Approve as proposed",
         approve,
-        `${changed.length ? `${changed.length} column(s) changed by you` : "No changes"}${
+        `${changed.length ? `${changed.length} column(s) changed by you` : "No changes"}${dropped ? ` · ${dropped} dropped` : ""}${
           isEncoding ? ` · about ${newColumns} new column(s) from one-hot / binary` : ""
         }`
       )}

@@ -426,3 +426,18 @@ def test_forecasts_searched_on_kaggle_cpu_are_scored_here(client, register, monk
     assert ets["status"] == "trained" and ets["details"]["remote"]["where"] == "kaggle_cpu"
     assert ets["test_metrics"].get("mase") is not None
     assert len(provider.runs) == 1 and not any(r["gpu"] for r in provider.runs.values())
+
+
+def test_turning_remote_on_after_the_gate_opened_shows_at_once(client, register):
+    from tests.test_remote_gpu import _allow_remote
+    from tests.test_training import _csv, _until_training
+
+    alice = register()
+    snap = _until_training(client, alice, _csv(), "Survived")
+    assert snap["interrupt"]["remote"]["workspace_enabled"] is False
+    _allow_remote(client, alice)                         # the admin turns it on while the gate waits
+    again = client.get(f"/api/v1/workflows/{snap['id']}", headers=alice.headers()).json()
+    assert again["interrupt"]["remote"]["workspace_enabled"] is True
+    assert again["interrupt"]["remote"]["off_reason"] is None
+    detail = client.get(f"/api/v1/approvals/{snap['approval_id']}", headers=alice.headers()).json()
+    assert detail["payload"]["remote"]["workspace_enabled"] is True

@@ -179,12 +179,15 @@ function Layout() {
   const toggleRemote = async () => {
     const on = !workspace.remote_compute;
     const question = on
-      ? "Allow Remote GPU in this workspace?\n\nMembers may then train graph neural networks on Kaggle's free GPU with their OWN Kaggle accounts. The training part of the data (never the test part) is uploaded to a private dataset in that person's account and deleted after the run. Each run still needs the approver's explicit consent."
+      ? "Allow Remote GPU in this workspace?\n\nMembers may then train away from this server: on their OWN computer (the ML Engine runner) or on their OWN Kaggle account (CPU, or the free GPU). Only the training part of the data (never the test part) leaves; on Kaggle it goes to a private dataset in that person's account and is deleted after the run. Each Kaggle run still needs the approver's explicit consent."
       : "Turn Remote GPU off? Training steps that have not started yet will not use Kaggle.";
     if (!window.confirm(question)) return;
     try {
       await api.updateWorkspace(workspace.id, { remote_compute: on });
       await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+      // An open training approval shows the switch too: refresh it now, not at the next poll
+      queryClient.invalidateQueries({ queryKey: ["workflow"] });
+      queryClient.invalidateQueries({ queryKey: ["approval"] });
     } catch (e) {
       window.alert(e.message);
     }

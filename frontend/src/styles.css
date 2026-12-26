@@ -220,6 +220,18 @@
   .graph-legend i { @apply mr-1 inline-block h-2.5 w-2.5 rounded-full align-middle; }
   .row-disabled td { @apply text-slate-400 line-through; }
   .row-disabled td:first-child { @apply no-underline; }
+  .row-dropped td { @apply bg-berry/5; }
+  .wordmark { line-height: 1.2; letter-spacing: -0.01em; }
+  .wordmark-engine {
+    background: linear-gradient(90deg, var(--color-brand-500), var(--color-grape));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    padding-bottom: 0.12em; margin-bottom: -0.12em;
+  }
+  .wordmark-dot {
+    width: 0.26em; height: 0.26em; border-radius: 9999px; align-self: flex-end; margin-bottom: 0.16em;
+    background: conic-gradient(var(--color-berry), var(--color-sun), var(--color-leaf), var(--color-brand-500), var(--color-grape), var(--color-berry));
+  }
+  .row-dropped td:first-child { box-shadow: inset 3px 0 0 var(--color-berry); }
   .nav-dot { @apply size-2.5 flex-none rounded-full bg-berry; }
   .nav-count { @apply rounded-full bg-sun px-1.5 text-[11px] font-semibold text-slate-900; }
   .approval-actions { @apply mt-3.5 flex items-center justify-between; }

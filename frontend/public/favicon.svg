@@ -1,8 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
-  <rect x="4" y="27" width="32" height="9" rx="3" fill="#2d6be4"/>
-  <rect x="10" y="19.5" width="21" height="7.5" rx="2.5" fill="#f5b400"/>
-  <rect x="17" y="12" width="14" height="7.5" rx="2.5" fill="#22a447"/>
-  <circle cx="11" cy="10.5" r="5" fill="#e8333c"/>
-  <circle cx="31" cy="5.5" r="2.4" fill="#8b5cf6"/>
-  <circle cx="24.5" cy="5" r="1.7" fill="#d6478a"/>
+  <defs>
+    <linearGradient id="t" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2d6be4"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+  <rect width="40" height="40" rx="11" fill="url(#t)"/>
+  <path d="M10.5 28 V13 L20 22.5 L29.5 13 V28" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="10.5" cy="28" r="3.4" fill="#f5b400" stroke="#fff" stroke-width="1.6"/>
+  <circle cx="20" cy="22.5" r="3.8" fill="#e8333c" stroke="#fff" stroke-width="1.6"/>
+  <circle cx="29.5" cy="28" r="3.4" fill="#22a447" stroke="#fff" stroke-width="1.6"/>
 </svg>

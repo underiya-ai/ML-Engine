@@ -411,3 +411,26 @@ def test_gnns_are_optional(client, register, monkeypatch):
     done = _decide(client, alice, snap, plan={"models": ["graph_label_propagation", "graph_logreg"],
                                               "budget_minutes": 1})
     assert done["status"] == "completed", done["error"]
+
+
+def test_running_the_same_pipeline_again_reuses_the_versions(client, register):
+    alice = register()
+    edges_id = _upload(alice, _edges(), "transfers.csv")
+
+    def prepare():
+        snap = _start(client, alice, edges_id)
+        snap = _decide(client, alice, snap)          # review
+        snap = _decide(client, alice, snap)          # preparation
+        assert snap["output_versions"], snap.get("error")
+        return snap
+
+    def listed():
+        response = client.get(f"/api/v1/datasets/{edges_id}/versions", headers=alice.headers())
+        return [(v["version"], v["label"]) for v in response.json()]
+
+    first = prepare()
+    before = listed()
+    assert len(before) > 1
+    second = prepare()
+    assert listed() == before                                      # no copies of the same data
+    assert second["output_versions"] == first["output_versions"]   # the run still shows its versions

@@ -58,6 +58,8 @@ def load_frame(state) -> pd.DataFrame:
 def feature_columns(state, frame: pd.DataFrame) -> list[str]:
     removed = set((state.review or {}).get("columns_to_remove") or [])
     removed |= {a["column"] for a in _approved_actions(state.approved, "cleaning_plan") if a["action"] == "drop_column"}
+    for kind in ("encoding_plan", "scaling_plan"):
+        removed |= {a["column"] for a in _approved_actions(state.approved, kind) if a.get("method") == "drop"}
     return [c for c in frame.columns if c not in removed and c != state.target_column]
 
 

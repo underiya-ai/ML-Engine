@@ -1,15 +1,45 @@
-// ML Engine mark: data climbs the steps (blue -> yellow -> green) and becomes a model (the red ball).
+import { useId } from "react";
+
+// ML Engine mark: a small neural network drawn as an "M" (ML), on a brand tile.
+// The nodes use the brand colors: data comes in (sun), is learned (berry), becomes a model (leaf).
 export function LogoMark({ size = 36 }) {
+  const id = useId().replace(/:/g, "");
   return (
     <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="flex-none">
-      <rect x="4" y="27" width="32" height="9" rx="3" fill="var(--color-brand-500)" />
-      <rect x="10" y="19.5" width="21" height="7.5" rx="2.5" fill="var(--color-sun)" />
-      <rect x="17" y="12" width="14" height="7.5" rx="2.5" fill="var(--color-leaf)" />
-      <circle cx="11" cy="10.5" r="5" fill="var(--color-berry)" />
-      <circle cx="9.4" cy="8.9" r="1.4" fill="#fff" opacity="0.55" />
-      <circle cx="31" cy="5.5" r="2.4" fill="var(--color-grape)" />
-      <circle cx="24.5" cy="5" r="1.7" fill="var(--color-rose)" />
+      <defs>
+        <linearGradient id={`mle-tile-${id}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="var(--color-brand-500)" />
+          <stop offset="1" stopColor="var(--color-grape)" />
+        </linearGradient>
+      </defs>
+      <rect width="40" height="40" rx="11" fill={`url(#mle-tile-${id})`} />
+      <path d="M4 33 Q20 26 36 33 V40 H4 Z" fill="#fff" opacity="0.08" />
+      <path
+        d="M10.5 28 V13 L20 22.5 L29.5 13 V28"
+        fill="none"
+        stroke="#fff"
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M10.5 13 L29.5 13" stroke="#fff" strokeWidth="1.2" strokeDasharray="1.5 2.5" opacity="0.55" />
+      <circle cx="10.5" cy="28" r="3.2" fill="var(--color-sun)" stroke="#fff" strokeWidth="1.6" />
+      <circle cx="10.5" cy="13" r="2.4" fill="#fff" />
+      <circle cx="20" cy="22.5" r="3.6" fill="var(--color-berry)" stroke="#fff" strokeWidth="1.6" />
+      <circle cx="29.5" cy="13" r="2.4" fill="#fff" />
+      <circle cx="29.5" cy="28" r="3.2" fill="var(--color-leaf)" stroke="#fff" strokeWidth="1.6" />
     </svg>
+  );
+}
+
+// The name as a wordmark: a heavy, tight "ML", a gradient "Engine" and a small dot of the brand colors
+export function Wordmark({ className = "text-[17px]" }) {
+  return (
+    <span className={`wordmark inline-flex items-baseline ${className}`}>
+      <span className="font-black tracking-[-0.06em] text-ink">ML</span>
+      <span className="wordmark-engine ml-[0.22em] font-semibold tracking-[-0.02em]">Engine</span>
+      <span className="wordmark-dot ml-[0.12em]" aria-hidden="true" />
+    </span>
   );
 }
 
@@ -18,8 +48,8 @@ export function Brand({ subtitle = "Data in, models out", size = 40 }) {
     <div className="flex items-center gap-2.5">
       <LogoMark size={size} />
       <div className="leading-tight">
-        <strong className="block text-[16px] tracking-tight text-ink">
-          ML <span className="text-brand-500">Engine</span>
+        <strong className="block">
+          <Wordmark />
         </strong>
         {subtitle && <small className="text-xs text-ink-2">{subtitle}</small>}
       </div>

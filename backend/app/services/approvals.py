@@ -102,7 +102,8 @@ def get(db: Session, ctx: TenantContext, approval_id: uuid.UUID) -> ApprovalRequ
 def detail(db: Session, approval: ApprovalRequest) -> dict:
     workflow = db.get(Workflow, approval.workflow_id)
     dataset = db.get(Dataset, workflow.dataset_id) if workflow else None
-    return {**summary(approval, workflow, dataset), "payload": approval.payload, "decision": approval.decision,
+    payload = remote_access.live_payload(db, workflow.workspace_id, approval.payload) if workflow else approval.payload
+    return {**summary(approval, workflow, dataset), "payload": payload, "decision": approval.decision,
             "workflow_status": workflow.status if workflow else None}
 
 

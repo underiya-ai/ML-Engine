@@ -24,6 +24,9 @@ def _usable_columns(state) -> dict[str, dict]:
     removed = set((state.review or {}).get("columns_to_remove") or [])
     removed |= {a.get("column") for a in (state.approved.get("cleaning_plan") or {}).get("actions", [])
                 if a.get("action") == "drop_column"}
+    for kind in ("encoding_plan", "scaling_plan"):
+        removed |= {a.get("column") for a in (state.approved.get(kind) or {}).get("actions", [])
+                    if a.get("method") == "drop"}
     roles = {c["column"]: c["role"] for c in output(state, "column_roles").get("columns", [])}
     return {name: {**p, "role": roles.get(name)} for name, p in profiles.items()
             if name not in removed and name != state.target_column}

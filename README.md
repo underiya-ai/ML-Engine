@@ -141,7 +141,6 @@ cd ..\frontend; npm install; npm run dev # terminal 3: open http://localhost:517
 | [User guide](docs/USER_GUIDE.md) | Which files to upload, what every section does |
 | [API and roles](docs/API.md) | Every endpoint, errors and limits, who may do what |
 | [Windows deploy](deploy/windows/README.md) | Install, upgrade, restore, going live with Cloudflare Tunnel |
-| [Project journey](docs/PROJECT_JOURNEY.md) | How it was built, phase by phase |
 
 ```
 backend/   FastAPI + LangGraph agents, ML, migrations, tests, runner

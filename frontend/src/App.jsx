@@ -49,7 +49,7 @@ const GROUPS = [
     title: "Use your model",
     items: [
       { to: "/models", label: "Models", hint: "Predict, deploy & API keys", icon: "cube" },
-      { to: "/accounts", label: "Free GPU", hint: "Connect your Kaggle account", icon: "chip" },
+      { to: "/compute", label: "Compute", hint: "Your computer & Kaggle", icon: "chip" },
       { to: "/team", label: "Team & usage", hint: "Invite people, see limits", icon: "users" },
     ],
   },
@@ -94,7 +94,8 @@ export default function App() {
           <Route path="/pipeline" element={<Pipeline />} />
           <Route path="/approvals" element={<Approvals />} />
           <Route path="/models" element={<Models />} />
-          <Route path="/accounts" element={<Accounts />} />
+          <Route path="/compute" element={<Accounts />} />
+          <Route path="/accounts" element={<Navigate to="/compute" replace />} />
           <Route path="/team" element={<Team />} />
           <Route path="/admin" element={<RequirePlatformAdmin><Admin /></RequirePlatformAdmin>} />
         </Route>

@@ -4,11 +4,19 @@ metric, the time budget, the CV folds, which proposed features to use and which 
 leave out. Models the rules left out can still be chosen, with a warning.
 """
 
+from app.agents import remote_plan
 from app.agents.tabular import training_support as support
 from app.agents.tabular.context import column_profiles, load_profile, output
 from app.ml.features import output_names
 from app.ml import hyperparams as HP
 from app.ml.models import ALGORITHMS, for_problem
+from app.services.remote_gpu import access as remote_access
+
+# Phase 10: the search can run on the approver's own computer or Kaggle CPU; the final fit and the
+# holdout score always run here
+AWAY_OPTIONS = [{"value": "local", "label": "My computer"}, {"value": "kaggle", "label": "Kaggle CPU"}]
+AWAY_NOTE = ("Only the training rows go there; the settings it finds come back, are checked here, and the "
+             "final model is fitted and scored on this server, on test rows that never leave it.")
 
 
 def _selection(state) -> tuple[dict, dict]:
@@ -26,6 +34,8 @@ def proposed(state) -> dict:
         "features": [n for a in support.proposed_features(state) for n in output_names(a)],
         "exclude_columns": [],
         "hyperparams": {},
+        "where": {},
+        "remote_consent": False,
     }
 
 
@@ -59,6 +69,8 @@ def payload(state) -> dict:
         "auto_excluded_columns": evidence.get("excluded_columns", {}),
         "notes": evidence.get("notes", []),
         "warning": evidence.get("too_small"),
+        "remote": remote_plan.payload([m["algorithm"] for m in models], [], AWAY_NOTE,
+                                      remote_access.workspace_allows(state), AWAY_OPTIONS),
     }
 
 
@@ -99,6 +111,8 @@ def validate(state, edits: dict | None) -> tuple[dict, list[dict]]:
         errors.append({"column": state.target_column, "reason": "the target is not a feature; it cannot be excluded"})
 
     HP.check_plan(plan, "tabular", problem, {k: a.label for k, a in ALGORITHMS.items()}, errors)
+    remote_plan.validate_where(state, plan, lambda k: k in ALGORITHMS, "these models", errors,
+                               allowed=("cpu", "local", "kaggle"))
 
     if not errors:  # the data must still have something to learn from
         try:

@@ -85,7 +85,7 @@ class FakeProvider:
         return "ready" if ref in self.uploads else "error"
 
     def submit(self, creds: Credentials, folder: Path, slug: str, code_file: str, datasets: list[str],
-               timeout_seconds: int, internet: bool = False) -> Submission:
+               timeout_seconds: int, internet: bool = False, gpu: bool = True) -> Submission:
         user = self._user(creds, "submit")
         ref = f"{user}/{slug}"
         workdir = self._root() / "runs" / user / f"{slug}-{uuid.uuid4().hex[:6]}"
@@ -94,7 +94,8 @@ class FakeProvider:
             shutil.copytree(self.uploads[dataset], workdir / "input" / dataset.split("/", 1)[1])
         shutil.copy2(folder / code_file, workdir / code_file)
         self.runs[ref] = {"workdir": workdir, "code": code_file, "polls": 0, "state": QUEUED, "message": None,
-                          "timeout": timeout_seconds, "datasets": list(datasets), "internet": bool(internet)}
+                          "timeout": timeout_seconds, "datasets": list(datasets), "internet": bool(internet),
+                          "gpu": bool(gpu)}
         return Submission(kernel_ref=ref, url=f"https://www.kaggle.com/code/{ref}")
 
     def _execute(self, run: dict) -> None:

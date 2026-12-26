@@ -10,6 +10,7 @@ from app.models.model_candidate import CANDIDATE_STATUSES, ModelCandidate
 from app.models.notification import NOTIFICATION_KINDS, Notification
 from app.models.dataset import PROFILE_KINDS, Dataset, DatasetProfile, DatasetVersion
 from app.models.organization import ROLES, Organization, OrganizationMember, Project, Workspace
+from app.models.runner import RUNNER_TASK_STATUSES, ComputeRunner, RunnerTask
 from app.models.registry import MODEL_STAGES, PREDICTION_SOURCES, ApiKey, ModelVersion, PredictionRequest, PredictionSample, RegisteredModel
 from app.models.user import APPROVAL_STATUSES, User
 from app.models.workflow import MODALITIES, WORKFLOW_STATUSES, WORKFLOW_TYPES, Workflow
@@ -20,4 +21,5 @@ __all__ = [
     "CANDIDATE_STATUSES", "Notification", "NOTIFICATION_KINDS", "MODALITIES", "WORKFLOW_STATUSES", "WORKFLOW_TYPES", "Workflow", "Workspace",
     "RegisteredModel", "ModelVersion", "ApiKey", "PredictionRequest", "MODEL_STAGES", "PREDICTION_SOURCES",
     "AccountToken", "TOKEN_PURPOSES", "WorkerHeartbeat", "JOB_QUEUES", "PredictionSample", "APPROVAL_STATUSES",
+    "ComputeRunner", "RunnerTask", "RUNNER_TASK_STATUSES",
 ]

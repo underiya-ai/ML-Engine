@@ -39,7 +39,8 @@ def _public_details(details: dict | None) -> dict:
         job = out["remote"].get("job") or {}
         progress = ({"phase": job["phase"], "since": job.get("phase_at"), "started_at": job.get("started_at")}
                     if job.get("phase") and not result else None)
-        out["remote"] = {k: v for k, v in (("result", result), ("progress", progress)) if v}
+        where = out["remote"].get("where")      # Phase 10: kaggle_cpu (a tabular search)
+        out["remote"] = {k: v for k, v in (("result", result), ("progress", progress), ("where", where)) if v}
     return out
 
 

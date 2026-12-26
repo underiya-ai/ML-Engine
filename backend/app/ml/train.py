@@ -51,6 +51,7 @@ class Result:
     best: float | None = None
     best_std: float | None = None
     params: dict = field(default_factory=dict)
+    raw: dict | None = None            # Optuna's own choices for params (None = the baseline fit)
     trials: int = 0
     seconds: float = 0.0
 
@@ -226,6 +227,7 @@ class Trainer:
             if result.best is None or trial.value > result.best:
                 result.best, result.best_std = trial.value, trial.user_attrs.get("std")
                 result.params = trial.user_attrs.get("params", trial.params)
+                result.raw = dict(trial.params)
                 self.on_result(result)
                 self.on_event(f"{algo.label} trial {result.trials}: new best {self.plan.metric} "
                               f"{self._show(trial.value)}", level="progress",

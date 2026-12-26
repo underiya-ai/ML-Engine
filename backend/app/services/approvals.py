@@ -17,7 +17,7 @@ from app.agents import remote_plan
 from app.core.errors import BadRequest, Conflict, NotFound
 from app.models import ApprovalRequest, Dataset, Workflow
 from app.repositories.tenant import TenantContext
-from app.services import audit
+from app.services import audit, runners
 from app.services import workflows as wf
 from app.services.remote_gpu import access as remote_access
 from app.workflows.ml_state import WorkflowState
@@ -157,9 +157,12 @@ def decide(db: Session, ctx: TenantContext, approval: ApprovalRequest, decision:
                       or resume_value["target_column"] != proposed_target)
     else:
         resume_value, recorded, edited = _gate_resume(approval.kind, workflow, decision)
-        if approval.kind in remote_plan.REMOTE_GATES and remote_plan.uses_remote(recorded["actions"]):
+        if approval.kind in remote_plan.REMOTE_GATES and remote_plan.uses(recorded["actions"], "kaggle"):
             # Phase 7R: the run uses the approver's own account, so the approver must have one
             remote_access.require_connection(db, ctx.organization_id, ctx.user.id)
+        if approval.kind in remote_plan.REMOTE_GATES and remote_plan.uses(recorded["actions"], "local"):
+            # Phase 10: only the approver's own runners get the task
+            runners.require_runner(db, ctx.organization_id, ctx.user.id)
 
     approval.status = "approved" if action == "approve" else "rejected"
     approval.decision = recorded
@@ -183,12 +186,12 @@ def decide(db: Session, ctx: TenantContext, approval: ApprovalRequest, decision:
         db.commit()
         return workflow
 
-    # Every chosen model trains on the approver's Kaggle GPU: the job only waits, so the light
+    # Every chosen model trains on the approver's Kaggle account or computer: the job only waits, so the light
     # remote worker takes it and the CPU workers stay free (Phase 9)
     actions = recorded.get("actions") if isinstance(recorded, dict) else None
     only_remote = (approval.kind in remote_plan.REMOTE_GATES and isinstance(actions, dict)
                    and actions.get("models")
-                   and all((actions.get("where") or {}).get(m) == "kaggle" for m in actions["models"]))
+                   and all((actions.get("where") or {}).get(m) in remote_plan.AWAY for m in actions["models"]))
     # Keyed by interrupt id: the value can only answer this question, never a later gate
     wf.dispatch(db, workflow, {"resume": {approval.interrupt_id: resume_value}},
                 queue_name="remote" if only_remote else "default")

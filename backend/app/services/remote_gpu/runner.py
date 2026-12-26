@@ -43,6 +43,7 @@ class RemoteJob:
     save_state: Callable[[dict], None]
     state: dict = field(default_factory=dict)
     internet: bool = False        # the run downloads a pinned model (Phase 7R2); graph runs stay offline
+    gpu: bool = True              # False: a CPU run (Phase 10 hyperparameter search), no GPU quota used
 
 
 class RemoteFailed(Exception):
@@ -131,10 +132,10 @@ def run(provider: Provider, creds: Credentials, job: RemoteJob) -> list[Path]:
             work = job.upload_dir.parent / "c"            # the script alone (short path: Windows)
             work.mkdir(parents=True, exist_ok=True)
             shutil.copy2(job.script, work / job.script.name)
-            job.on_event(f"{label}: starting the run on a GPU (time limit {job.run_seconds // 60} min)")
+            job.on_event(f"{label}: starting the run on a {'GPU' if job.gpu else 'CPU'} (time limit {job.run_seconds // 60} min)")
             _phase(job, "starting")
             sub = _call(job, creds, "Starting the run failed", provider.submit, work, job.slug, job.script.name,
-                        [job.state["dataset_ref"]], job.run_seconds, job.internet)
+                        [job.state["dataset_ref"]], job.run_seconds, job.internet, job.gpu)
             _save(job, kernel_ref=sub.kernel_ref, url=sub.url, started_at=time.time())
         started = job.state.get("started_at") or time.time()
         deadline = started + job.run_seconds + settings.remote_queue_minutes * 60

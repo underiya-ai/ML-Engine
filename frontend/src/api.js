@@ -223,6 +223,8 @@ export const api = {
   events: (id, after = 0) => request(`/workflows/${id}/events?after=${after}`),
   models: (id) => request(`/workflows/${id}/models`),
   downloadModel: (id, algorithm) => downloadFile(`/workflows/${id}/models/${algorithm}/download`, `${algorithm}.joblib`),
+  exportModel: (id, algorithm) =>
+    downloadFile(`/workflows/${id}/models/${algorithm}/export`, `${algorithm}-${String(id).slice(0, 8)}.zip`),
 
   // model registry and inference (Phase 6)
   registryModels: () => request("/models"),
@@ -234,6 +236,7 @@ export const api = {
   modelUsage: (id) => request(`/models/${id}/usage`),
   modelDrift: (id, params) => request(`/models/${id}/drift${query(params)}`),
   downloadModelVersion: (id, version, filename) => downloadFile(`/models/${id}/versions/${version}/download`, filename),
+  exportModelVersion: (id, version, filename) => downloadFile(`/models/${id}/versions/${version}/export`, filename),
   forecast: (id, version, horizon) => request(`/models/${id}/forecast${query({ version })}`, json("POST", { horizon })),
   predict: (id, version, records) => request(`/models/${id}/predict${query({ version })}`, json("POST", { records })),
   predictFile: async (id, version, file, filename) => {

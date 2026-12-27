@@ -317,6 +317,21 @@ def model_file(db: Session, ctx: TenantContext, model_id: uuid.UUID, number: int
     return path, f"{safe}-v{v.version}.joblib"
 
 
+def export_file(db: Session, ctx: TenantContext, model_id: uuid.UUID, number: int) -> tuple[Path, str]:
+    """The notebook-ready ZIP of one version (its file is checked against the stored sha256 first)."""
+    from app.services import model_export
+
+    model = get_model(db, ctx, model_id)
+    v = get_version(db, model, number)
+    path = get_storage().path(v.artifact_key)
+    if not path.exists():
+        raise NotFound("Model file")
+    bundle = inference.load_verified(path, v.sha256, get_settings().model_cache_size)
+    scores = {f"cv_{v.metric}": v.cv_mean, **{f"holdout_{k}": val for k, val in (v.test_metrics or {}).items()}}
+    out = model_export.build(path, bundle, name=model.name, version=v.version, scores=scores)
+    return out, f"{model_export.folder_name(model.name, v.version)}.zip"
+
+
 # ---------------------------------------------------------------------------
 # Inference
 # ---------------------------------------------------------------------------

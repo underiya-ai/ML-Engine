@@ -260,7 +260,7 @@ def _predict(client, user, model_id, records, expect=200):
     return response.json()
 
 
-def test_node_prediction_with_a_node_table_end_to_end(client, register):
+def test_node_prediction_with_a_node_table_end_to_end(client, register, tmp_path):
     alice = register()
     people_id = _upload(alice, _people(), "people.csv")
     edges_id = _upload(alice, _edges(), "transfers.csv")
@@ -321,9 +321,12 @@ def test_node_prediction_with_a_node_table_end_to_end(client, register):
     assert rows[0]["label_source"] in ("known", "model")
     error = _predict(client, alice, model_id, [{"node": "nobody@example.com"}], expect=400)
     assert error["error"]["code"] == "unknown_node"
+    from tests.test_model_export import same_answer_outside  # Download for notebook
+
+    same_answer_outside(client, alice, model_id, [{"node": "acct003"}, {"node": "acct004"}], tmp_path)
 
 
-def test_link_prediction_end_to_end(client, register):
+def test_link_prediction_end_to_end(client, register, tmp_path):
     alice = register()
     edges_id = _upload(alice, _edges(), "transfers.csv")
     snap = _start(client, alice, edges_id)
@@ -357,6 +360,9 @@ def test_link_prediction_end_to_end(client, register):
     pair = _predict(client, alice, model_id, [{"source": "acct003", "target": "acct006"}])["predictions"][0]
     assert pair["score"] >= 0 and isinstance(pair["already_linked"], bool)
     assert _predict(client, alice, model_id, [{"source": "ghost"}], expect=400)["error"]["code"] == "unknown_node"
+    from tests.test_model_export import same_answer_outside  # Download for notebook
+
+    same_answer_outside(client, alice, model_id, [{"source": "acct003", "k": 5}], tmp_path)
 
 
 def test_community_insights_end_to_end(client, register):

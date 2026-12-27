@@ -23,3 +23,6 @@ deploy/windows/services/
 
 # Personal build diary (kept locally, not on GitHub)
 docs/PROJECT_JOURNEY.md
+
+# Personal docs
+docs/phases/*

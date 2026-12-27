@@ -225,6 +225,9 @@ export const api = {
   downloadModel: (id, algorithm) => downloadFile(`/workflows/${id}/models/${algorithm}/download`, `${algorithm}.joblib`),
   exportModel: (id, algorithm) =>
     downloadFile(`/workflows/${id}/models/${algorithm}/export`, `${algorithm}-${String(id).slice(0, 8)}.zip`),
+  // fit check: preview, then a new run with corrected settings
+  fixPreview: (id, algorithm) => request(`/workflows/${id}/models/${algorithm}/fix`),
+  fixAndRetrain: (id, algorithm) => request(`/workflows/${id}/models/${algorithm}/fix`, { method: "POST" }),
 
   // model registry and inference (Phase 6)
   registryModels: () => request("/models"),

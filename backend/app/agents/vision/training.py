@@ -27,7 +27,7 @@ from app.core.config import get_settings
 from app.core.json_utils import to_jsonable
 from app.jobs import events, signals
 from app.jobs.signals import JobStopped
-from app.ml import evaluate as ml_eval, metrics as M
+from app.ml import evaluate as ml_eval, fit_check, metrics as M
 from app.ml.data import seed_for
 from app.ml.train import Result, TrainingPlan
 from app.ml.vision import bundle as vision_bundle, explore as X, features as F, models as vision_models
@@ -273,12 +273,15 @@ def vision_evaluation(state) -> dict:
         model_dir = Path(state.output_dir) / "models"
         root = Path(get_storage().path("")).resolve()
         leaderboard, tracked, best = [], [], None
+        guess = fit_check.dummy_score(trainer)
         for rank, candidate in enumerate(trained, start=1):
             signals.check(state.workflow_id)
             algo = vision_models.ALGORITHMS[candidate.algorithm]
             pipe, report = ml_eval.final_fit(trainer, candidate.algorithm, candidate.params or {})
             mistakes = _mistakes(pipe, data, test_rows)
             per_class = _per_class(report)
+            fit = fit_check.check(trainer, pipe, candidate, guess, report,
+                                  curve=rank == 1 and algo.representation != "finetuned")
             path = vision_bundle.save(pipe, algorithm=candidate.algorithm, label=algo.label, classes=data.classes,
                                       metric=metric, directory=model_dir)
             if rank == 1:
@@ -288,7 +291,7 @@ def vision_evaluation(state) -> dict:
                             "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std, "test_metrics": report,
                             "path": path})
             shared._upsert(state, candidate.algorithm, rank=rank, test_metrics=report,
-                           details=to_jsonable({"mistakes": mistakes, "per_class": per_class,
+                           details=to_jsonable({"mistakes": mistakes, "per_class": per_class, "fit": fit,
                                                 "backbone": algo.backbone,
                                                 **({"remote": candidate.details["remote"]}
                                                    if (candidate.details or {}).get("remote") else {})}),
@@ -301,7 +304,8 @@ def vision_evaluation(state) -> dict:
                                 else algo.backbone,
                                 "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std, "trials": candidate.trials,
                                 "fit_seconds": candidate.fit_seconds,
-                                "holdout": {k: v for k, v in report.items() if not isinstance(v, (dict, list))}})
+                                "holdout": {k: v for k, v in report.items() if not isinstance(v, (dict, list))},
+                                "fit": {k: fit.get(k) for k in ("verdict", "severity")}})
         shared._track(state, data, metric, tracked)
         majority = _majority(data)
         vision = {"task": "classification", "classes": [str(c) for c in data.classes],

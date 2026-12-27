@@ -80,6 +80,22 @@ Every model is scored on test rows it never saw. The scores come from real train
 
 ![Leaderboard and holdout results](docs/images/leaderboard.png)
 
+Every model also gets a **fit check**. It compares the score on rows the model learned from with the score on rows it never saw:
+
+```mermaid
+flowchart LR
+    T["Score on training rows"] --> C{"Compare"}
+    U["Score on unseen rows"] --> C
+    G["Score of a simple guess"] --> C
+    C -->|"big gap"| O["Overfitting:<br/>learned the rows by heart"]
+    C -->|"barely beats the guess"| F["Underfitting:<br/>too simple"]
+    C -->|"close and good"| OK["Good fit"]
+    O --> R["Fix & retrain:<br/>simpler settings"]
+    F --> S["Fix & retrain:<br/>stronger settings"]
+```
+
+The best model also gets a learning curve. **Fix & retrain** starts a new run on the same data and repeats your answers. Only that one model trains again, with settings moved against the problem. The old run stays as it was, so you can compare before and after.
+
 Data with dates becomes a **forecast**, checked on the last points and shown with 80% / 95% ranges.
 
 ![Forecast chart](docs/images/forecast.png)

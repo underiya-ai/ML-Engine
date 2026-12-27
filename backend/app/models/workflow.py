@@ -46,6 +46,8 @@ class Workflow(IdMixin, TimestampMixin, Base):
     retry_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # stage -> id of an existing version that this run produced again (same parent, same bytes)
     reused_versions: Mapped[dict | None] = mapped_column(JSONB)
+    # Fix & retrain (fit check): parent run, model, direction, the answers to repeat, replay state
+    replay: Mapped[dict | None] = mapped_column(JSONB)
 
     created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("users.id", ondelete="SET NULL"))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

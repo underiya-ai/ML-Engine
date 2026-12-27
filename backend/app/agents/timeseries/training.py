@@ -23,7 +23,7 @@ from app.agents.tabular import training as shared
 from app.agents.timeseries import context
 from app.core.config import get_settings
 from app.jobs import events, signals
-from app.ml import metrics as M
+from app.ml import fit_check, metrics as M
 from app.ml import search
 from app.ml.timeseries import backtest, bundle as ts_bundle, models as ts_models
 from app.ml.train import Result
@@ -148,6 +148,7 @@ def ts_evaluation(state) -> dict:
         actual = series.to_numpy(dtype=float)[-horizon:]
         leaderboard, tracked, forecasts = [], [], {}
         never_out = lambda: None  # noqa: E731 - evaluation has no budget, only Stop
+        guess = _naive_backtest(train, ctx, metric, plan["backtest_windows"])
 
         for rank, candidate in enumerate(trained, start=1):
             signals.check(state.workflow_id)
@@ -164,11 +165,18 @@ def ts_evaluation(state) -> dict:
                                   freq_alias=freq.alias, frequency=freq.name, widths=widths, series_info=info,
                                   directory=model_dir)
             label = ts_models.ALGORITHMS[candidate.algorithm].label
+            # Fit check: the backtest periods it was tuned on vs the hidden last points vs "same as last season"
+            fit = (fit_check.diagnose(metric, candidate.cv_mean, report.get(metric), guess, candidate.cv_std,
+                                      seen="the backtest periods it was tuned on",
+                                      unseen=f"the last {horizon} points it never saw")
+                   if ts_models.ALGORITHMS[candidate.algorithm].family != "baseline" else
+                   {"verdict": "baseline", "message": "A simple baseline: other models are compared with it."})
             forecasts[candidate.algorithm] = {"holdout": [round(float(v), 6) for v in holdout_pred],
                                               "future": ts_bundle.forecast(_loaded(path), horizon)}
             shared._upsert(state, candidate.algorithm, rank=rank, test_metrics=report,
                            artifact_key=Path(path).resolve().relative_to(root).as_posix(),
-                           details={**(candidate.details or {}), "interval_widths": widths}, finished_at=datetime.now(timezone.utc))
+                           details={**(candidate.details or {}), "interval_widths": widths, "fit": fit},
+                           finished_at=datetime.now(timezone.utc))
             events.emit_for(state, f"{label}: holdout {metric} {report.get(metric)}", step="ts_evaluation")
             tracked.append({"algorithm": candidate.algorithm, "label": label, "params": params,
                             "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std, "test_metrics": report,
@@ -176,7 +184,8 @@ def ts_evaluation(state) -> dict:
             leaderboard.append({"rank": rank, "algorithm": candidate.algorithm, "label": label,
                                 "family": ts_models.ALGORITHMS[candidate.algorithm].family,
                                 "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std, "trials": candidate.trials,
-                                "fit_seconds": candidate.fit_seconds, "holdout": report})
+                                "fit_seconds": candidate.fit_seconds, "holdout": report,
+                                "fit": {k: fit.get(k) for k in ("verdict", "severity")}})
         _track(state, series, metric, tracked)
 
         best = leaderboard[0]["algorithm"] if leaderboard else None
@@ -193,6 +202,17 @@ def ts_evaluation(state) -> dict:
         }
         step.output = {k: v for k, v in summary.items() if k != "forecast"}
     return {"evaluation": summary}
+
+
+def _naive_backtest(train, ctx, metric: str, windows: int) -> float | None:
+    """The backtest error of "the same as last season" (or "the last value"): what a model must beat."""
+    key = "ts_seasonal_naive" if (ctx.season or 1) > 1 else "ts_naive"
+    trainer = backtest.TsTrainer(train, ctx, backtest.TsPlan([], metric, windows, 1e9), on_event=lambda *a, **k: None,
+                                 on_result=lambda r: None, should_stop=lambda: None)
+    try:
+        return round(float(trainer.backtest(key, {}, check=False)[0]), 6)
+    except Exception:  # noqa: BLE001 - without a baseline the check still compares backtest and holdout
+        return None
 
 
 def _loaded(path: Path) -> dict:

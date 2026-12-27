@@ -12,6 +12,7 @@ import { GraphFindings } from "./graphFindings";
 import { VisionFindings } from "./visionFindings";
 import { UseAsApiButton } from "./modelApi";
 import NotebookButton from "./NotebookButton";
+import { FitBadge, FitCheckCard, FixOfCard } from "./fitCheck";
 
 // Phase 5: the training approval (the user picks the models), the live training panel and the results.
 // Every number shown here comes from the server (model_candidates / workflow events); nothing is estimated in the UI.
@@ -450,6 +451,7 @@ export function Leaderboard({ rows, live, runId }) {
               <th>Trials</th>
               <th>Time</th>
               {!live && <th>{stabilityOnly ? "Agreement" : "Holdout"}</th>}
+              {!live && <th title="Overfitting: learned the training rows by heart. Underfitting: too simple.">Fit</th>}
               {runId && <th>File</th>}
             </tr>
           </thead>
@@ -485,6 +487,11 @@ export function Leaderboard({ rows, live, runId }) {
                 <td>{r.trials ?? "-"}</td>
                 <td>{seconds(r.fit_seconds)}</td>
                 {!live && <td>{score(stabilityOnly ? r.test_metrics?.consensus : r.test_metrics?.[r.metric])}</td>}
+                {!live && (
+                  <td>
+                    <FitBadge fit={r.details?.fit} />
+                  </td>
+                )}
                 {runId && (
                   <td>
                     {r.download_available ? (
@@ -532,6 +539,7 @@ export function TrainingResults({ run }) {
 
   return (
     <>
+      <FixOfCard fix={run.fix_of && { ...run.fix_of, dataset_id: run.dataset_id }} />
       {recommendation?.algorithm && (
         <Card
           title={`Recommended: ${rows.find((r) => r.algorithm === recommendation.algorithm)?.label || recommendation.algorithm}`}
@@ -661,6 +669,8 @@ export function TrainingResults({ run }) {
           )}
         </Card>
       )}
+
+      {shown && <FitCheckCard runId={run.id} model={shown} isBest={shown.rank === 1} />}
 
       {evaluation.importance?.length > 0 && (
         <Card

@@ -17,6 +17,8 @@ from app.services import versions
 from app.services import model_export
 from app.services import models as model_service
 from app.services import workflows as workflow_service
+from app.services import fit_fix
+from app.ml import fit_check
 
 
 router = APIRouter(prefix="/workflows", tags=["Workflows"])
@@ -132,6 +134,23 @@ def export_model(workflow_id: uuid.UUID, algorithm: str, ctx: Reader, db: DbSess
     path, filename = model_service.export_file(db, _workflow(db, ctx, workflow_id), algorithm)
     return FileResponse(path, filename=filename, media_type="application/zip",
                         background=BackgroundTask(model_export.remove_later, path))
+
+
+@router.get("/{workflow_id}/models/{algorithm}/fix")
+def preview_fix(workflow_id: uuid.UUID, algorithm: str, ctx: Reader, db: DbSession):
+    """Fix & retrain, before it starts: the problem found and the new settings the model would get."""
+    plan = fit_fix.plan_fix(db, _workflow(db, ctx, workflow_id), algorithm)
+    return {k: plan[k] for k in ("algorithm", "direction", "overrides", "before", "before_params")} | {
+        "label": fit_check.fix_label(plan["direction"])}
+
+
+@router.post("/{workflow_id}/models/{algorithm}/fix", status_code=status.HTTP_201_CREATED)
+def fix_and_retrain(workflow_id: uuid.UUID, algorithm: str, request: Request, ctx: Approver, db: DbSession):
+    """Fix & retrain: a new run on the same data that repeats this run's answers, with only this model
+    and settings moved against the over- or underfitting the fit check found. Returns the new run."""
+    child = fit_fix.start(db, ctx, _workflow(db, ctx, workflow_id), algorithm, client_ip(request))
+    db.refresh(child)
+    return workflow_service.snapshot(db, child)
 
 
 @router.get("/{workflow_id}/agents")

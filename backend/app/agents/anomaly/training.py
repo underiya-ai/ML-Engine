@@ -25,6 +25,7 @@ from app.core.config import get_settings
 from app.core.json_utils import to_jsonable
 from app.jobs import events, signals
 from app.ml.anomaly import bundle as ad_bundle, explain, models as ad_models, scores, train as ad_train
+from app.ml import fit_check
 from app.ml.train import Result
 from app.services.storage import get_storage
 from app.services.tabular_io import write_table
@@ -119,12 +120,13 @@ def anomaly_evaluation(state) -> dict:
         model_dir = Path(state.output_dir) / "models"
         root = Path(get_storage().path("")).resolve()
         trained = context.best_trained(state, shared.candidates(state))
-        all_raw, reports, tracked, leaderboard = {}, {}, [], []
+        all_raw, reports, tracked, leaderboard, fits = {}, {}, [], [], {}
 
         for rank, candidate in enumerate(trained, start=1):
             signals.check(state.workflow_id)
             params = candidate.params or {}
             report = {}
+            fit = NO_LABEL_FIT
             if data.labelled:  # fit without the label on the tuning rows, judge on rows tuning never saw
                 tuned = ad_train.fit(data, candidate.algorithm, params, data.tune_rows)
                 cut = scores.threshold_for_share(tuned.fit_scores(), share)
@@ -132,6 +134,7 @@ def anomaly_evaluation(state) -> dict:
                 y_held = data.y[data.holdout_rows]
                 report = {**{k: v for k, v in scores.label_metrics(y_held, held).items() if k in scores.LABEL_METRICS},
                           **{f"holdout_{k}": v for k, v in scores.at_threshold(y_held, held, cut).items()}}
+                fit = _fit(tuned, data, metric, candidate, report)
             detector = ad_train.fit(data, candidate.algorithm, params, data.fit_rows)
             fit_scores = detector.fit_scores()
             raw = context.all_scores(detector, data)
@@ -148,7 +151,9 @@ def anomaly_evaluation(state) -> dict:
                             "path": path})
             shared._upsert(state, candidate.algorithm, rank=rank,
                            artifact_key=Path(path).resolve().relative_to(root).as_posix(),
-                           details={"threshold": threshold, "share": share}, finished_at=datetime.now(timezone.utc))
+                           details={"threshold": threshold, "share": share, "fit": fit},
+                           finished_at=datetime.now(timezone.utc))
+            fits[candidate.algorithm] = fit
             events.emit_for(state, f"{label_text}: {report['flagged']:,} row(s) flagged"
                                    + (f", holdout {metric} {report.get(metric)}" if data.labelled else ""),
                             step="anomaly_evaluation")
@@ -164,7 +169,8 @@ def anomaly_evaluation(state) -> dict:
                                 "family": ad_models.ALGORITHMS[candidate.algorithm].family,
                                 "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std, "trials": candidate.trials,
                                 "fit_seconds": candidate.fit_seconds,
-                                "holdout": {k: v for k, v in report.items() if isinstance(v, (int, float))}})
+                                "holdout": {k: v for k, v in report.items() if isinstance(v, (int, float))},
+                                "fit": {k: fits[candidate.algorithm].get(k) for k in ("verdict", "severity")}})
         _track(state, data, metric, tracked)
 
         best = trained[0].algorithm if trained else None
@@ -179,6 +185,22 @@ def anomaly_evaluation(state) -> dict:
                    "anomaly": anomaly}
         step.output = {k: v for k, v in summary.items() if k != "anomaly"}
     return {"evaluation": to_jsonable(summary), "artifacts": to_jsonable(artifacts)}
+
+
+NO_LABEL_FIT = {"verdict": "not_measurable", "severity": None, "fix": None,
+                "message": "Without a label column, over- or underfitting cannot be measured: the platform checks "
+                           "how stable each detector is instead. Add a yes/no label column to check the fit."}
+
+
+def _fit(tuned, data, metric: str, candidate, report: dict) -> dict:
+    """Labelled data: the label score on the tuning rows (fitted there) vs cross-validation vs a random guess."""
+    if metric not in scores.LABEL_METRICS:
+        return NO_LABEL_FIT
+    y_tune = data.y[data.tune_rows]
+    seen = scores.label_metrics(y_tune, ad_train.score_rows(tuned, data, data.tune_rows)).get(metric)
+    share = float(np.mean(y_tune)) if len(y_tune) else None
+    guess = 0.5 if metric == "roc_auc" else share  # a random ranking: AUC 0.5, PR-AUC / precision = the share
+    return fit_check.diagnose(metric, seen, candidate.cv_mean, guess, candidate.cv_std, test=report.get(metric))
 
 
 def _scored_version(state, frame, data, raw, threshold, share, best):

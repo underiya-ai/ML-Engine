@@ -374,6 +374,9 @@ def run_job(job: Job) -> str:
                             f"Waiting for your approval at {workflow.current_step}", step="worker")
             db.commit()
             queue.finish(job.id, "failed" if workflow.status == "failed" else "succeeded", workflow.error)
+            if workflow.replay:
+                from app.services import fit_fix  # fit_fix imports this module
+                fit_fix.advance(db, workflow.id)
         signals.clear(workflow.id)
         return outcome
 
@@ -390,7 +393,7 @@ def fail_abandoned(db: Session, workflow_ids) -> None:
 
 
 def start(db: Session, ctx: TenantContext, dataset: Dataset, version: DatasetVersion, ip: str | None,
-          target_column: str | None = None, modality: str | None = None) -> Workflow:
+          target_column: str | None = None, modality: str | None = None, replay: dict | None = None) -> Workflow:
 
     if modality == "graph" and version.label in RESULT_STAGES:
         edges = start_version(db, version)
@@ -415,6 +418,7 @@ def start(db: Session, ctx: TenantContext, dataset: Dataset, version: DatasetVer
             target_column=target_column,
             created_by=ctx.user.id,
             started_at=_now(),
+            replay=replay,  # Fix & retrain: the original run's answers, repeated by fit_fix.advance
         )
     )
     audit.record(db, "workflow.start", user_id=ctx.user.id, organization_id=ctx.organization_id,
@@ -650,6 +654,7 @@ def snapshot(db: Session, workflow: Workflow) -> dict:
         "can_retry": workflow.status == "failed",
         "can_cancel": workflow.status in ("awaiting_approval", "failed", "queued", "running"),
         "job": _job_info(db, workflow),
+        "fix_of": _fix_of(db, workflow),
     }
 
     if workflow.type != LEGACY:
@@ -684,6 +689,13 @@ def snapshot(db: Session, workflow: Workflow) -> dict:
         "scaling_state": _public(values.get("scaling_state")),
         "artifacts": [stage for stage, key in ARTIFACTS.items() if values.get(key)],
     }
+
+
+def _fix_of(db: Session, workflow: Workflow) -> dict | None:
+    if not workflow.replay:
+        return None
+    from app.services import fit_fix  # fit_fix imports this module
+    return fit_fix.summary(db, workflow)
 
 
 def artifact_version(db: Session, workflow: Workflow, stage: str) -> DatasetVersion | None:

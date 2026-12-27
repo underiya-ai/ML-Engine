@@ -25,7 +25,7 @@ from app.agents.tabular import training as shared
 from app.core.config import get_settings
 from app.core.json_utils import to_jsonable
 from app.jobs import events, signals
-from app.ml import evaluate as ml_eval, metrics as M
+from app.ml import evaluate as ml_eval, fit_check, metrics as M
 from app.ml.catalog import TOPICS_KEY
 from app.ml.data import seed_for
 from app.ml.nlp import bundle as text_bundle, explain, featurize, models as text_models, topics as T
@@ -229,6 +229,7 @@ def nlp_evaluation(state) -> dict:
         model_dir = Path(state.output_dir) / "models"
         root = Path(get_storage().path("")).resolve()
         leaderboard, tracked, best, explained = [], [], None, None
+        guess = fit_check.dummy_score(trainer)
         for rank, candidate in enumerate(trained, start=1):
             signals.check(state.workflow_id)
             algo = text_models.ALGORITHMS[candidate.algorithm]
@@ -245,7 +246,10 @@ def nlp_evaluation(state) -> dict:
                 best = {"algorithm": candidate.algorithm, "pipe": pipe, "terms": terms, "mistakes": mistakes}
             if terms and explained is None:  # the best model that can show its words (embeddings cannot)
                 explained = {"algorithm": candidate.algorithm, "label": algo.label, "rank": rank, "terms": terms}
-            details = {"top_terms": terms, "mistakes": mistakes,
+            # Fit check (a learning curve for the best model, unless it is fine-tuned: too slow to refit 15 times)
+            fit = fit_check.check(trainer, pipe, candidate, guess, report,
+                                  curve=rank == 1 and algo.representation != "setfit")
+            details = {"top_terms": terms, "mistakes": mistakes, "fit": fit,
                        **({"remote": candidate.details["remote"]} if (candidate.details or {}).get("remote") else {})}
             if algo.representation == "setfit":
                 tuned = pipe.named_steps["features"].named_transformers_["text"]
@@ -261,7 +265,8 @@ def nlp_evaluation(state) -> dict:
                                 "family": algo.family, "representation": algo.representation,
                                 "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std, "trials": candidate.trials,
                                 "fit_seconds": candidate.fit_seconds,
-                                "holdout": {k: v for k, v in report.items() if not isinstance(v, (dict, list))}})
+                                "holdout": {k: v for k, v in report.items() if not isinstance(v, (dict, list))},
+                                "fit": {k: fit.get(k) for k in ("verdict", "severity")}})
         shared._track(state, data, metric, tracked)
         text = _text_findings(state, data, best, explained)
         artifacts = {}

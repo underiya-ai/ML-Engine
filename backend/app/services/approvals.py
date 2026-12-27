@@ -115,7 +115,8 @@ def _gate_resume(kind: str, workflow: Workflow, decision: dict) -> tuple[dict, d
         raise BadRequest("The edited plan breaks the platform rules", code="invalid_plan", details=errors)
     edited = final != gates.proposed_plan(kind, state)
     value = {"action": "approve", "kind": kind, "plan": decision.get("plan"), "comment": decision.get("comment")}
-    return value, {"action": "approve", "actions": final}, edited
+    # "plan": the person's own edits as sent, so Fix & retrain can repeat this answer exactly
+    return value, {"action": "approve", "actions": final, "plan": decision.get("plan")}, edited
 
 
 def decide(db: Session, ctx: TenantContext, approval: ApprovalRequest, decision: dict, ip: str | None) -> Workflow:

@@ -25,6 +25,7 @@ from app.core.config import get_settings
 from app.db.session import get_sessionmaker
 from app.jobs import events, signals
 from app.ml import evaluate as ml_eval
+from app.ml import fit_check
 from app.ml import metrics as M
 from app.ml.models import ALGORITHMS
 from app.ml.train import Result, Trainer, TrainingPlan
@@ -164,13 +165,17 @@ def evaluation(state) -> dict:
                          key=_sort_key(metric))
         model_dir = Path(state.output_dir) / "models"
         root = get_storage().path("")
-        leaderboard, best_pipe, tracked = [], None, []
+        leaderboard, best_pipe, tracked, fits = [], None, [], {}
+        guess = fit_check.dummy_score(trainer)
         for rank, candidate in enumerate(trained, start=1):
             signals.check(state.workflow_id)
             pipe, report = ml_eval.final_fit(trainer, candidate.algorithm, candidate.params or {})
             path = ml_eval.save(pipe, data, candidate.algorithm, metric, model_dir)
             if rank == 1:
                 best_pipe = pipe
+            # Fit check: train vs cv vs a guess; the best model also gets a learning curve
+            fits[candidate.algorithm] = fit_check.check(trainer, pipe, candidate, guess, report, curve=rank == 1)
+            _upsert(state, candidate.algorithm, details={**(candidate.details or {}), "fit": fits[candidate.algorithm]})
             tracked.append({"algorithm": candidate.algorithm, "label": ALGORITHMS[candidate.algorithm].label,
                             "params": candidate.params, "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std,
                             "test_metrics": report, "path": path})
@@ -184,11 +189,13 @@ def evaluation(state) -> dict:
                                 "family": ALGORITHMS[candidate.algorithm].family,
                                 "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std,
                                 "trials": candidate.trials, "fit_seconds": candidate.fit_seconds,
-                                "holdout": {k: v for k, v in report.items() if not isinstance(v, (dict, list))}})
+                                "holdout": {k: v for k, v in report.items() if not isinstance(v, (dict, list))},
+                                "fit": {k: fits[candidate.algorithm].get(k) for k in ("verdict", "severity")}})
         _track(state, data, metric, tracked)
         importance = ml_eval.importance(best_pipe, data, metric) if best_pipe is not None else []
         if importance:  # merged: the details may also say where the search ran (Phase 10)
-            _upsert(state, trained[0].algorithm, details={**(trained[0].details or {}), "importance": importance})
+            _upsert(state, trained[0].algorithm, details={**(trained[0].details or {}), "fit": fits[trained[0].algorithm],
+                                                          "importance": importance})
         summary = {"metric": metric, "lower_is_better": metric in M.LOWER_IS_BETTER,
                    "problem_type": data.problem_type, "leaderboard": leaderboard,
                    "best": leaderboard[0]["algorithm"] if leaderboard else None, "importance": importance,

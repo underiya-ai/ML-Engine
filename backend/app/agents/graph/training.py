@@ -23,7 +23,7 @@ from app.agents.tabular import training as shared
 from app.core.config import get_settings
 from app.core.json_utils import to_jsonable
 from app.jobs import events, signals
-from app.ml import evaluate as ml_eval, metrics as M
+from app.ml import evaluate as ml_eval, fit_check, metrics as M
 from app.ml.graph import bundle as gbundle, communities as C, features as F, gnn, layout, nodes as N
 from app.ml.graph import remote as GR
 from app.ml.graph import train as GT
@@ -211,6 +211,7 @@ def _evaluate_nodes(state, metric: str):
         details = {k: v for k, v in (candidate.details or {}).items() if k == "remote"}
         if algo.kind == "gnn":
             details["gnn"] = {"epochs": fitted.epochs, "validation_curve": fitted.history[-50:]}
+        details["fit"] = _node_fit(task, algo, candidate, metric, pred, proba, report)
         if rank == 1:
             best = {"algorithm": candidate.algorithm, "pred": pred, "proba": proba}
         if algo.kind == "features" and not importance:
@@ -221,13 +222,49 @@ def _evaluate_nodes(state, metric: str):
         shared._upsert(state, candidate.algorithm, rank=rank, test_metrics=report, details=to_jsonable(details),
                        artifact_key=_artifact_key(path), finished_at=datetime.now(timezone.utc))
         events.emit_for(state, f"{algo.label}: holdout {metric} {report.get(metric)}", step="graph_evaluation")
-        leaderboard.append(_leaderboard_row(rank, candidate, report))
+        leaderboard.append({**_leaderboard_row(rank, candidate, report),
+                            "fit": {k: details["fit"].get(k) for k in ("verdict", "severity")}})
     _track(state, task.training_data(), metric, tracked)
     findings, artifacts = {"task": task.task}, {}
     if best:
         findings, artifacts = _nodes_version(state, task, communities, labels, best)
     classes = [str(c) for c in task.classes] if task.classes else None
     return _common(state, metric, leaderboard, task.task, task.notes, findings, importance, classes), artifacts
+
+
+BASELINE_FIT = {"verdict": "baseline", "severity": None, "fix": None,
+                "message": "A simple rule with nothing to tune: the other models are compared with it."}
+
+
+def _node_fit(task, algo, candidate, metric: str, pred, proba, report: dict) -> dict:
+    """Score on the labelled training nodes vs cross-validation vs label propagation (the baseline)."""
+    if algo.kind == "baseline":
+        return BASELINE_FIT
+    n_classes = len(task.classes) if task.classes else None
+    X_train, y_train = task.X.iloc[task.train_idx], task._y(task.train_idx)
+    try:
+        seen = M.to_display(metric, M.score(metric, GT.FixedPredictor(pred, proba), X_train, y_train, n_classes))
+    except (ValueError, ArithmeticError):
+        seen = None
+    return fit_check.diagnose(metric, seen, candidate.cv_mean, None, candidate.cv_std, test=report.get(metric),
+                              seen="the labelled nodes it trained on", unseen="labelled nodes it did not see")
+
+
+def _link_fit(task, kind: str, fitted, candidate, metric: str, report: dict) -> dict:
+    """Pair models: score on the training pairs vs cross-validation. Heuristics have nothing to fit."""
+    if kind == "heuristic":
+        return BASELINE_FIT
+    if kind != "pair_model":
+        return {"verdict": "not_measurable", "severity": None, "fix": None,
+                "message": "This model learns from links it hides from itself, so its training score is not "
+                           "comparable. Judge it by the test score."}
+    try:
+        seen = GT.link_report(task.val_y, fitted.predict_proba(task.X_val)[:, 1]).get(metric)
+    except (ValueError, ArithmeticError):
+        seen = None
+    return fit_check.diagnose(metric, seen, candidate.cv_mean, 0.5 if metric == "roc_auc" else None,
+                              candidate.cv_std, test=report.get(metric),
+                              seen="the node pairs it trained on", unseen="pairs it did not see")
 
 
 def _remote_result(candidate) -> dict | None:
@@ -324,10 +361,12 @@ def _evaluate_links(state, metric: str):
             best_scorer, best_algorithm = scorer, candidate.algorithm
         tracked.append({"algorithm": candidate.algorithm, "label": algo.label, "params": candidate.params,
                         "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std, "test_metrics": report, "path": path})
+        fit = _link_fit(task, kind, fitted, candidate, metric, report)
         shared._upsert(state, candidate.algorithm, rank=rank, test_metrics=report, artifact_key=_artifact_key(path),
-                       finished_at=datetime.now(timezone.utc))
+                       details={**(candidate.details or {}), "fit": fit}, finished_at=datetime.now(timezone.utc))
         events.emit_for(state, f"{algo.label}: test {metric} {report.get(metric)}", step="graph_evaluation")
-        leaderboard.append(_leaderboard_row(rank, candidate, report))
+        leaderboard.append({**_leaderboard_row(rank, candidate, report),
+                            "fit": {k: fit.get(k) for k in ("verdict", "severity")}})
     _track(state, task.training_data(), metric, tracked)
     findings, artifacts = {"task": "link_prediction"}, {}
     if best_scorer is not None:

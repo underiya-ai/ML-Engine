@@ -94,6 +94,8 @@ flowchart LR
     F --> S["Fix & retrain:<br/>stronger settings"]
 ```
 
+**Rare classes** (fraud, churn) get their own care. The training approval shows the class balance, and you choose class weights, SMOTE or undersampling (only inside the training folds), plus a tuned decision threshold. Every class gets its own score, and a model that ignores the rare class is flagged.
+
 The best model also gets a learning curve. **Fix & retrain** starts a new run on the same data and repeats your answers. Only that one model trains again, with settings moved against the problem. The old run stays as it was, so you can compare before and after.
 
 Data with dates becomes a **forecast**, checked on the last points and shown with 80% / 95% ranges.

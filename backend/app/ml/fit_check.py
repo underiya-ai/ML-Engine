@@ -173,8 +173,33 @@ def fix_overrides(specs: list[dict], best: dict | None, direction: str) -> dict:
     return out
 
 
+IGNORES = "ignores_small_class"
+
+
 def fix_label(direction: str) -> str:
-    return "less overfitting" if direction == "overfitting" else "less underfitting"
+    return {"overfitting": "less overfitting", "underfitting": "less underfitting",
+            IGNORES: "find the rare class"}.get(direction, direction)
+
+
+def rare_class_check(result: dict, holdout: dict | None, imbalance_fix: bool) -> dict:
+    """A model that (almost) never predicts a rare class: its accuracy hides that it is useless for it."""
+    from app.ml import imbalance
+
+    worst = imbalance.ignored_class((holdout or {}).get("per_class"))
+    if worst is None:
+        return result
+    found = f"{worst['recall']:.0%}"
+    advice = ["Train with class weights, so mistakes on the rare class cost more.",
+              "Or create more rare-class rows with SMOTE (only inside the training folds).",
+              "Lower the decision threshold, so the model says the rare class sooner.",
+              "If the rare class has very few rows, collect more of them, or try 'Find unusual rows'."]
+    return {**result, "verdict": IGNORES, "severity": "strong" if worst["recall"] == 0 else "mild",
+            "fix": IGNORES if imbalance_fix else None, "rare_class": worst,
+            "earlier_verdict": result.get("verdict"),
+            "message": f"It almost never predicts '{worst['label']}', the rare class: it found {found} of the "
+                       f"{worst['support']} '{worst['label']}' rows in the holdout. A high accuracy here is "
+                       "misleading.",
+            "advice": advice + [a for a in result.get("advice") or [] if a not in advice]}
 
 
 # ---------------------------------------------------------------------------
@@ -262,11 +287,15 @@ def dummy_score(trainer) -> float | None:
     return round(M.to_display(metric, float(np.mean(scores))), 6) if scores else None
 
 
-def check(trainer, pipe, candidate, baseline: float | None, holdout: dict | None, curve: bool = False) -> dict:
-    """The fit check of one model trained by app.ml.train.Trainer (tables, text, images)."""
+def check(trainer, pipe, candidate, baseline: float | None, holdout: dict | None, curve: bool = False,
+          imbalance_fix: bool = False) -> dict:
+    """The fit check of one model trained by app.ml.train.Trainer (tables, text, images).
+    imbalance_fix: the agent's training approval can change the imbalance strategy (Fix & retrain)."""
     metric = trainer.plan.metric
     result = diagnose(metric, train_score(trainer, pipe), candidate.cv_mean, baseline, candidate.cv_std,
                       test=(holdout or {}).get(metric))
+    if trainer.problem == "classification":
+        result = rare_class_check(result, holdout, imbalance_fix)
     if curve and result["verdict"] != "unknown":
         result["curve"] = learning_curve(trainer, candidate.algorithm, candidate.params or {})
     return result

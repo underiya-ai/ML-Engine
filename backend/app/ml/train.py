@@ -21,6 +21,7 @@ from sklearn.pipeline import Pipeline
 
 from app.jobs.signals import JobStopped
 from app.ml import hyperparams as H
+from app.ml import imbalance
 from app.ml import metrics as M
 from app.ml.models import ALGORITHMS
 
@@ -40,6 +41,7 @@ class TrainingPlan:
     folds: int
     budget_seconds: float
     hyperparams: dict = field(default_factory=dict)   # model -> the user's choices (Phase 7H); empty = Auto
+    imbalance: dict = field(default_factory=dict)     # {"strategy": auto|class_weight|smote|undersample|none, "threshold": bool}
 
 
 @dataclass
@@ -94,10 +96,18 @@ class Trainer:
         if not allow_overtime and time.monotonic() > self.deadline:
             raise _OutOfTime()
 
+    def _strategy(self) -> str:
+        return (self.plan.imbalance or {}).get("strategy") or "auto"
+
     def _pipeline(self, algorithm: str, params: dict) -> Pipeline:
         algo = self.registry[algorithm]
-        return Pipeline([("pre", clone(self.pre)),
-                         ("model", algo.build(self.problem, params, self.data.seed, self.n_jobs, self.n_classes or 0))])
+        strategy = self._strategy()
+        if self.problem == "classification" and self.y is not None:
+            params = imbalance.class_weight_params(algorithm, params, strategy, self.y)
+        model = algo.build(self.problem, params, self.data.seed, self.n_jobs, self.n_classes or 0)
+        names = {s["name"] for s in self._specs(algorithm)} if self.problem == "classification" else set()
+        model = imbalance.wrap(model, self.problem, strategy, names, self.data.seed)
+        return Pipeline([("pre", clone(self.pre)), ("model", model)])
 
     def _splits(self):
         folds = self.plan.folds

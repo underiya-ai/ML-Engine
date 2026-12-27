@@ -13,7 +13,7 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[2]
 RUNNER_DIR = BACKEND / "runner"
-CODE_FILES = ("app/ml/train.py", "app/ml/models.py", "app/ml/hyperparams.py", "app/ml/metrics.py",
+CODE_FILES = ("app/ml/train.py", "app/ml/models.py", "app/ml/hyperparams.py", "app/ml/metrics.py", "app/ml/imbalance.py",
               "app/ml/transformers.py", "app/ml/preprocess.py", "app/ml/search.py", "app/jobs/signals.py",
               "app/ml/timeseries/models.py", "app/ml/timeseries/backtest.py", "app/ml/timeseries/series.py")
 PACKAGES = {"app/__init__.py": "", "app/ml/__init__.py": '"""The search code of the ML Engine server."""\n',

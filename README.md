@@ -133,6 +133,30 @@ curl -X POST https://your-server/api/v1/models/<model_id>/predict \
                     "Parch": 0, "Fare": 7.9, "Cabin": null, "Embarked": "S"}]}'
 ```
 
+### Download it for Jupyter, Colab or Kaggle
+
+Press **Notebook ZIP** (Models page) or **Notebook** (leaderboard). The ZIP holds the model, its code,
+`requirements.txt` and an example notebook, so it runs without the server, for every kind of model.
+
+```mermaid
+flowchart LR
+    Z["📦 Notebook ZIP<br/>model · code · requirements<br/>example.ipynb"] --> J["Jupyter"]
+    Z --> C["Google Colab"]
+    Z --> K["Kaggle"]
+```
+
+```python
+%pip install -r churn-v1/requirements.txt
+
+import sys; sys.path.insert(0, "churn-v1")
+import mlengine_model
+
+model = mlengine_model.load("churn-v1")
+model.predict(df)        # tables, text, anomalies, graphs
+model.forecast(28)       # forecasts
+model.predict_images(["cat.jpg"])  # images
+```
+
 ---
 
 ## Quick start (PowerShell)

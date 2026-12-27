@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 from app.api.deps import DbSession, client_ip, require
@@ -13,6 +14,7 @@ from app.schemas.common import Page
 from app.schemas.datasets import ResumeWorkflowRequest, StartWorkflowRequest, WorkflowListItem
 from app.services import datasets as dataset_service
 from app.services import versions
+from app.services import model_export
 from app.services import models as model_service
 from app.services import workflows as workflow_service
 
@@ -122,6 +124,14 @@ def download_model(workflow_id: uuid.UUID, algorithm: str, ctx: Reader, db: DbSe
     """The fitted pipeline (preprocessing + model) as a joblib file."""
     path = model_service.model_file(db, _workflow(db, ctx, workflow_id), algorithm)
     return FileResponse(path, media_type="application/octet-stream", filename=f"{algorithm}.joblib")
+
+
+@router.get("/{workflow_id}/models/{algorithm}/export")
+def export_model(workflow_id: uuid.UUID, algorithm: str, ctx: Reader, db: DbSession):
+    """Download for notebook: the fitted model in a ZIP that runs in Jupyter, Colab, Kaggle or a script."""
+    path, filename = model_service.export_file(db, _workflow(db, ctx, workflow_id), algorithm)
+    return FileResponse(path, filename=filename, media_type="application/zip",
+                        background=BackgroundTask(model_export.remove_later, path))
 
 
 @router.get("/{workflow_id}/agents")

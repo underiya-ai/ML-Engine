@@ -278,7 +278,7 @@ def _decide(client, user, snap, expect=200, **body):
     return response.json()["workflow"] if expect == 200 else response.json()
 
 
-def test_classification_from_class_folders_to_predict_image(client, register, tiny_backbones):
+def test_classification_from_class_folders_to_predict_image(client, register, tiny_backbones, tmp_path):
     alice = register()
     files = {f"shapes/{c}/{c}_{i}.png": picture(c, i + 100 * n) for n, c in enumerate(("red", "blue", "green"))
              for i in range(14)}
@@ -345,6 +345,21 @@ def test_classification_from_class_folders_to_predict_image(client, register, ti
     path = client.post(f"/api/v1/models/{model_id}/predict?version=1", headers=alice.headers(),
                        json={"records": [{"image": "C:/Windows/win.ini"}]})
     assert path.status_code == 400 and path.json()["error"]["code"] == "use_predict_image"
+
+    # Download for notebook: the backbone is packed, and the model gives the same answer outside the server
+    from tests.test_model_export import _run_outside, _unzip
+
+    export = client.get(f"/api/v1/models/{model_id}/versions/1/export", headers=alice.headers())
+    assert export.status_code == 200, export.text
+    folder = _unzip(export.content, tmp_path / "export")
+    backbone = "resnet18" if "resnet18" in best else "dinov2_small"
+    assert (folder / "model_cache" / backbone / "config.json").exists()
+    (folder.parent / "a.png").write_bytes(picture("green", 5000))
+    (folder.parent / "b.jpg").write_bytes(picture("red", 5001, fmt="JPEG"))
+    out = _run_outside(folder, f"out['rows'] = model.predict_images([{str(folder.parent / 'a.png')!r}, "
+                               f"{str(folder.parent / 'b.jpg')!r}]).to_dict(orient='records')")
+    assert [r["file"] for r in out["rows"]] == ["a.png", "b.jpg"]
+    assert [r["prediction"] for r in out["rows"]] == [r["prediction"] for r in rows]
 
 
 def test_images_without_labels_become_groups_and_odd_images(client, register, tiny_backbones):

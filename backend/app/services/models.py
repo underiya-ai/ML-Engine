@@ -87,6 +87,22 @@ def model_file(db: Session, workflow: Workflow, algorithm: str) -> Path:
     return path
 
 
+def export_file(db: Session, workflow: Workflow, algorithm: str) -> tuple[Path, str]:
+    """The notebook-ready ZIP of one leaderboard model (the server's own file, written by training)."""
+    import joblib
+
+    from app.services import model_export
+
+    row = db.scalar(select(ModelCandidate).where(ModelCandidate.workflow_id == workflow.id,
+                                                 ModelCandidate.algorithm == algorithm))
+    path = model_file(db, workflow, algorithm)
+    bundle = joblib.load(path)
+    scores = {f"cv_{row.metric}": row.cv_mean, **{f"holdout_{k}": v for k, v in (row.test_metrics or {}).items()}}
+    name = f"{algorithm}-{str(workflow.id)[:8]}"
+    out = model_export.build(path, bundle, name=name, version=None, scores=scores)
+    return out, f"{model_export.folder_name(name)}.zip"
+
+
 def notifications(db: Session, ctx: TenantContext, unread_only: bool, limit: int) -> dict:
     base = select(Notification).where(Notification.user_id == ctx.user.id,
                                       Notification.organization_id == ctx.organization_id)

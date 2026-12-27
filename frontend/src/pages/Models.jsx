@@ -7,6 +7,10 @@ import { Badge, Card, DataTable, Empty, ErrorBox, JsonView, Loader, PageHeader, 
 import { ForecastChart } from "../components/charts";
 import { ApiSnippets, inputKind } from "../components/modelApi";
 import { DriftReport } from "../components/drift";
+import NotebookButton from "../components/NotebookButton";
+
+// The same folder name the server gives the ZIP
+const safeName = (name) => name.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 60) || "model";
 
 const STAGE_TONE = { production: "aqua", staging: "blue", none: "neutral", archived: "amber" };
 const score = (v) => (v == null ? "-" : Number(v).toFixed(4));
@@ -174,6 +178,11 @@ function ModelDetail({ modelId }) {
                       >
                         Download
                       </button>
+                      <NotebookButton
+                        download={() =>
+                          api.exportModelVersion(modelId, v.version, `${safeName(m.name)}-v${v.version}.zip`)
+                        }
+                      />
                     </span>
                   </td>
                 </tr>

@@ -221,7 +221,7 @@ def test_label_can_never_be_a_feature(client, register):
     assert any(d["column"] == "expected_share" for d in error["error"]["details"])
 
 
-def test_registered_detector_scores_new_rows(client, register):
+def test_registered_detector_scores_new_rows(client, register, tmp_path):
     alice = register()
     _, snap = _until_threshold(client, alice, _frame(label=False))
     done = _decide(client, alice, snap, plan={"share": 0.05})
@@ -248,6 +248,10 @@ def test_registered_detector_scores_new_rows(client, register):
     assert batch.status_code == 200, batch.text
     out = pd.read_csv(io.StringIO(batch.text))
     assert list(out["is_anomaly"]) == [False, True]
+
+    from tests.test_model_export import same_answer_outside  # Download for notebook
+
+    assert [r["is_anomaly"] for r in same_answer_outside(client, alice, model_id, records, tmp_path)] == [False, True]
 
 
 def test_reject_at_threshold_cancels(client, register):

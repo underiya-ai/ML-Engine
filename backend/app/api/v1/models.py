@@ -7,6 +7,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, File, Header, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 from app.api.deps import DbSession, _bearer, client_ip, get_current_user, get_tenant_context, require
@@ -15,7 +16,7 @@ from app.core.errors import BadRequest, Forbidden, Unauthorized
 from app.core.permissions import has_permission
 from app.models import MODEL_STAGES
 from app.repositories.tenant import TenantContext
-from app.services import api_keys, model_api, registry, tracking, usage
+from app.services import api_keys, model_api, model_export, registry, tracking, usage
 
 
 router = APIRouter(prefix="/models", tags=["Models"])
@@ -147,6 +148,14 @@ def model_card(model_id: uuid.UUID, version: int, ctx: Reader, db: DbSession):
 def download(model_id: uuid.UUID, version: int, ctx: Reader, db: DbSession):
     path, filename = registry.model_file(db, ctx, model_id, version)
     return FileResponse(path, filename=filename, media_type="application/octet-stream")
+
+
+@router.get("/{model_id}/versions/{version}/export")
+def export(model_id: uuid.UUID, version: int, ctx: Reader, db: DbSession):
+    """Download for notebook: a ZIP that runs the model in Jupyter, Colab, Kaggle or a script."""
+    path, filename = registry.export_file(db, ctx, model_id, version)
+    return FileResponse(path, filename=filename, media_type="application/zip",
+                        background=BackgroundTask(model_export.remove_later, path))
 
 
 @router.post("/{model_id}/predict")

@@ -211,7 +211,7 @@ def _decide(client, user, snap, expect=200, **body):
 TFIDF = ["nlp_tfidf_logreg", "nlp_tfidf_nb"]
 
 
-def test_text_classification_end_to_end(client, register):
+def test_text_classification_end_to_end(client, register, tmp_path):
     alice = register()
     frame = _reviews()
     dataset_id, snap = _start(client, alice, frame)
@@ -274,6 +274,9 @@ def test_text_classification_end_to_end(client, register):
     bad, good = response.json()["predictions"]
     assert bad["prediction"] == "negative" and good["prediction"] == "positive"
     assert bad["top_words"] and not any("@" in w for w in bad["top_words"])
+    from tests.test_model_export import same_answer_outside  # Download for notebook: MiniLM / spaCy packed
+
+    same_answer_outside(client, alice, model_id, records, tmp_path)
 
 
 def test_target_can_never_be_an_extra_column(client, register):

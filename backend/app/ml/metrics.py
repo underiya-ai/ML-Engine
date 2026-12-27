@@ -57,6 +57,21 @@ def score(metric: str, estimator, X, y, n_classes: int | None = None) -> float:
     return float(value)
 
 
+def label_score(metric: str, y, pred) -> float:
+    """A label metric from true and predicted class codes (used to choose a decision threshold)."""
+    return float({"accuracy": lambda: skm.accuracy_score(y, pred),
+                  "balanced_accuracy": lambda: skm.balanced_accuracy_score(y, pred),
+                  "f1_macro": lambda: skm.f1_score(y, pred, average="macro", zero_division=0)}[metric]())
+
+
+def per_class(y, pred, classes: list) -> list[dict]:
+    """Precision, recall and F1 of every class: shows a model that ignores a rare class."""
+    labels = list(range(len(classes)))
+    p, r, f, s = skm.precision_recall_fscore_support(y, pred, labels=labels, average=None, zero_division=0)
+    return [{"label": str(classes[i]), "precision": round(float(p[i]), 4), "recall": round(float(r[i]), 4),
+             "f1": round(float(f[i]), 4), "support": int(s[i])} for i in labels]
+
+
 def ranking_score(metric: str, y, scores) -> float:
     """average_precision, or hits_at_20: share of real edges scored above the 20th best non-edge (OGB style)."""
     y, scores = np.asarray(y), np.asarray(scores, dtype=float)
@@ -96,6 +111,7 @@ def holdout_report(problem: str, estimator, X, y, classes: list | None) -> dict:
         labels = list(range(len(classes)))
         out["confusion_matrix"] = {"labels": [str(c) for c in classes],
                                    "matrix": skm.confusion_matrix(y, pred, labels=labels).tolist()}
+        out["per_class"] = per_class(y, pred, classes)
     else:
         residuals = np.asarray(y, dtype=float) - np.asarray(pred, dtype=float)
         out["residuals"] = {"mean": round(float(residuals.mean()), 6), "std": round(float(residuals.std()), 6),

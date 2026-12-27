@@ -33,7 +33,9 @@ logger = logging.getLogger(__name__)
 
 AGENT_OF_GATE = {"training_plan": "tabular", "ts_training_plan": "timeseries", "anomaly_training_plan": "anomaly",
                  "nlp_training_plan": "nlp", "graph_training_plan": "graph", "vision_training_plan": "vision"}
-FIXABLE = ("overfitting", "underfitting")
+FIXABLE = ("overfitting", "underfitting", fit_check.IGNORES)
+NEXT_STRATEGY = {"auto": "class_weight", "none": "class_weight", "class_weight": "smote", "smote": "undersample",
+                 "undersample": "smote"}
 
 
 def _now() -> datetime:
@@ -72,7 +74,7 @@ def plan_fix(db: Session, workflow: Workflow, algorithm: str) -> dict:
         raise NotFound("Model")
     fit = (row.details or {}).get("fit") or {}
     direction = fit.get("verdict")
-    if direction not in FIXABLE:
+    if direction not in FIXABLE or not fit.get("fix"):
         raise BadRequest("The fit check did not find over- or underfitting for this model, so there is "
                          "nothing to fix", code="nothing_to_fix")
 
@@ -85,10 +87,18 @@ def plan_fix(db: Session, workflow: Workflow, algorithm: str) -> dict:
     problem = (wf._values(workflow).get("evaluation") or {}).get("problem_type")
     if agent == "graph" and problem:
         problem = "regression" if "regression" in problem else "classification"
-    specs = HP.specs_for(agent, algorithm, problem)
-    overrides = fit_check.fix_overrides(specs, row.params or {}, direction)
-    if not overrides:
-        raise BadRequest("This model has no settings that make it simpler or stronger", code="nothing_to_change")
+    rare = None
+    if direction == fit_check.IGNORES:
+        if agent != "tabular":
+            raise BadRequest("Imbalance handling can be changed for table models only", code="nothing_to_change")
+        rare = _rare_class_fix(gate)
+        overrides = {"imbalance": {"mode": "fixed", "value": rare["strategy"]},
+                     "decision threshold": {"mode": "fixed", "value": "tuned" if rare["threshold"] else "0.5"}}
+    else:
+        specs = HP.specs_for(agent, algorithm, problem)
+        overrides = fit_check.fix_overrides(specs, row.params or {}, direction)
+        if not overrides:
+            raise BadRequest("This model has no settings that make it simpler or stronger", code="nothing_to_change")
 
     steps = {}
     for approval in approvals:
@@ -99,14 +109,30 @@ def plan_fix(db: Session, workflow: Workflow, algorithm: str) -> dict:
         steps[approval.kind] = decision
     edits = dict(steps[gate.kind]["plan"] or {})
     where = edits.get("where")
-    edits.update(models=[algorithm], hyperparams={algorithm: overrides})
+    if rare is not None:   # same settings search, another way to handle the rare class
+        mine = (edits.get("hyperparams") or {}).get(algorithm)
+        edits.update(models=[algorithm], hyperparams={algorithm: mine} if mine else {},
+                     imbalance={"strategy": rare["strategy"], "threshold": rare["threshold"]})
+    else:
+        edits.update(models=[algorithm], hyperparams={algorithm: overrides})
     if isinstance(where, dict):             # train it where it trained before (the server, Kaggle, a runner)
         edits["where"] = {algorithm: where[algorithm]} if algorithm in where else {}
     steps[gate.kind] = {"action": "approve", "plan": edits}
     return {"direction": direction, "algorithm": algorithm, "overrides": overrides, "steps": steps,
             "training_kind": gate.kind,
             "before": {k: fit.get(k) for k in ("metric", "train", "cv", "test", "gap", "verdict", "severity")},
-            "before_params": row.params or {}}
+            "before_params": ({"imbalance": rare["before_strategy"],
+                               "decision threshold": "tuned" if rare["before_threshold"] else "0.5"}
+                              if rare else row.params or {})}
+
+
+def _rare_class_fix(gate: ApprovalRequest) -> dict:
+    """The next way to handle a rare class after the one this run used."""
+    before = ((gate.decision or {}).get("actions") or {}).get("imbalance") or {}
+    strategy = before.get("strategy") or "auto"
+    binary = bool(((gate.payload or {}).get("imbalance_info") or {}).get("binary"))
+    return {"strategy": NEXT_STRATEGY.get(strategy, "class_weight"), "threshold": binary or bool(before.get("threshold")),
+            "before_strategy": strategy, "before_threshold": bool(before.get("threshold"))}
 
 
 def start(db: Session, ctx: TenantContext, workflow: Workflow, algorithm: str, ip: str | None) -> Workflow:

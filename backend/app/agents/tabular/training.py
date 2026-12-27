@@ -26,6 +26,8 @@ from app.db.session import get_sessionmaker
 from app.jobs import events, signals
 from app.ml import evaluate as ml_eval
 from app.ml import fit_check
+from app.ml import hyperparams as HP
+from app.ml import imbalance
 from app.ml import metrics as M
 from app.ml.models import ALGORITHMS
 from app.ml.train import Result, Trainer, TrainingPlan
@@ -69,6 +71,27 @@ def candidates(state) -> list[ModelCandidate]:
         return db.scalars(select(ModelCandidate).where(ModelCandidate.workflow_id == _ids(state)[0])).all()
 
 
+def _imbalance(plan: dict) -> dict:
+    """The approved imbalance plan (older runs have none: Auto, no threshold)."""
+    out = plan.get("imbalance") or {}
+    return {"strategy": out.get("strategy") or "auto", "threshold": bool(out.get("threshold"))}
+
+
+def _hyperparams(plan: dict, problem: str) -> dict:
+    """The user's hyperparameters, plus the class-weight settings the imbalance strategy fixes
+    (what the user set themselves wins)."""
+    strategy = _imbalance(plan)["strategy"]
+    chosen = dict(plan.get("hyperparams") or {})
+    if problem != "classification" or strategy == "auto":
+        return chosen
+    for model in plan["models"]:
+        names = {s["name"] for s in HP.specs_for("tabular", model, problem)}
+        fixed = imbalance.weight_overrides(names, strategy)
+        if fixed:
+            chosen[model] = {**fixed, **(chosen.get(model) or {})}
+    return chosen
+
+
 def _data(state, plan):
     return support.prepare(state, support.features_named(state, plan["features"]), plan["exclude_columns"])
 
@@ -105,12 +128,15 @@ def training(state) -> dict:
             budget = min(budget, cap)
         # Phase 10: models the approver sent to their own computer or Kaggle CPU search there, at the same time
         here, local, kaggle = away_search.split(plan, todo)
-        away = away_search.Away(state, data, plan, metric, budget, on_result, _upsert)
+        # the remote search uses the same class-weight settings and imbalance strategy as the server
+        away = away_search.Away(state, data, {**plan, "hyperparams": _hyperparams(plan, data.problem_type),
+                                              "imbalance": _imbalance(plan)}, metric, budget, on_result, _upsert)
         task_id = away.start_local(local) if local else None
         pool = ThreadPoolExecutor(max_workers=1) if kaggle else None
         kaggle_run = pool.submit(away.run_kaggle, kaggle) if pool else None
         try:
-            trainer = Trainer(data, pre, TrainingPlan(here, metric, plan["cv_folds"], budget, plan.get("hyperparams") or {}), _n_jobs(),
+            trainer = Trainer(data, pre, TrainingPlan(here, metric, plan["cv_folds"], budget,
+                                                      _hyperparams(plan, data.problem_type), _imbalance(plan)), _n_jobs(),
                               on_event=lambda message, level="info", data=None: events.emit_for(
                                   state, message, step="training", level=level, data=data),
                               on_result=on_result,
@@ -159,7 +185,7 @@ def evaluation(state) -> dict:
             step.output = {"skipped": state.training["skipped"]}
             return {"evaluation": {"skipped": state.training["skipped"], "metric": metric, "leaderboard": []}}
         data, pre = _data(state, plan)
-        trainer = Trainer(data, pre, TrainingPlan([], metric, plan["cv_folds"], 0), _n_jobs(),
+        trainer = Trainer(data, pre, TrainingPlan([], metric, plan["cv_folds"], 0, imbalance=_imbalance(plan)), _n_jobs(),
                           on_event=lambda *a, **k: None, on_result=lambda r: None, should_stop=lambda: None)
         trained = sorted((c for c in candidates(state) if c.status == "trained" and c.cv_mean is not None),
                          key=_sort_key(metric))
@@ -174,7 +200,8 @@ def evaluation(state) -> dict:
             if rank == 1:
                 best_pipe = pipe
             # Fit check: train vs cv vs a guess; the best model also gets a learning curve
-            fits[candidate.algorithm] = fit_check.check(trainer, pipe, candidate, guess, report, curve=rank == 1)
+            fits[candidate.algorithm] = fit_check.check(trainer, pipe, candidate, guess, report, curve=rank == 1,
+                                                        imbalance_fix=True)
             _upsert(state, candidate.algorithm, details={**(candidate.details or {}), "fit": fits[candidate.algorithm]})
             tracked.append({"algorithm": candidate.algorithm, "label": ALGORITHMS[candidate.algorithm].label,
                             "params": candidate.params, "cv_mean": candidate.cv_mean, "cv_std": candidate.cv_std,

@@ -9,6 +9,7 @@ from app.agents.tabular import training_support as support
 from app.agents.tabular.context import column_profiles, load_profile, output
 from app.ml.features import output_names
 from app.ml import hyperparams as HP
+from app.ml import imbalance
 from app.ml.models import ALGORITHMS, for_problem
 from app.services.remote_gpu import access as remote_access
 
@@ -24,8 +25,24 @@ def _selection(state) -> tuple[dict, dict]:
     return agent.get("output") or {}, agent.get("evidence") or {}
 
 
+def class_balance(state) -> dict | None:
+    """Rows per class of the target (classification only), from the saved EDA profile."""
+    _, evidence = _selection(state)
+    if evidence.get("problem_type") != "classification":
+        return None
+    target = (load_profile(state, "eda", state.target_column) or {}).get("target") or {}
+    counts = {b["value"]: b["count"] for b in target.get("class_balance") or []}
+    return imbalance.class_info(counts) if len(counts) > 1 else None
+
+
+def _binary(state) -> bool:
+    info = class_balance(state)
+    return bool(info) and len(info["classes"]) == 2
+
+
 def proposed(state) -> dict:
     out, evidence = _selection(state)
+    info = class_balance(state)
     return {
         "models": [m["algorithm"] for m in out.get("models", [])],
         "metric": out.get("metric") or evidence.get("default_metric"),
@@ -36,7 +53,25 @@ def proposed(state) -> dict:
         "hyperparams": {},
         "where": {},
         "remote_consent": False,
+        "imbalance": imbalance.recommended(info, len(info["classes"]) == 2) if info else
+        {"strategy": "auto", "threshold": False},
     }
+
+
+def _imbalance_payload(state) -> dict | None:
+    info = class_balance(state)
+    if not info:
+        return None
+    binary = len(info["classes"]) == 2
+    warning = None
+    if info["too_few"]:
+        warning = (f"Only {info['rare_count']} row(s) of '{info['rare_class']}'. That is too few for any model to "
+                   "learn from: collect more of them, or start a run with Data type 'Find unusual rows' (anomaly "
+                   "detection), which needs no examples of the rare case.")
+    return {**info, "binary": binary, "recommended": imbalance.recommended(info, binary), "warning": warning,
+            "strategies": [{"value": k, "label": v} for k, v in imbalance.STRATEGY_LABELS.items()],
+            "note": "Resampling runs only on the training rows of each fold; the test rows are never changed. "
+                    "The threshold is chosen on cross-validated predictions of the training rows."}
 
 
 def _columns(state) -> list[str]:
@@ -69,6 +104,7 @@ def payload(state) -> dict:
         "auto_excluded_columns": evidence.get("excluded_columns", {}),
         "notes": evidence.get("notes", []),
         "warning": evidence.get("too_small"),
+        "imbalance_info": _imbalance_payload(state),
         "remote": remote_plan.payload([m["algorithm"] for m in models], [], AWAY_NOTE,
                                       remote_access.workspace_allows(state), AWAY_OPTIONS),
     }
@@ -110,6 +146,15 @@ def validate(state, edits: dict | None) -> tuple[dict, list[dict]]:
     if state.target_column in (plan["exclude_columns"] or []):
         errors.append({"column": state.target_column, "reason": "the target is not a feature; it cannot be excluded"})
 
+    choice = plan.get("imbalance") or {}
+    if not isinstance(choice, dict) or (choice.get("strategy") or "auto") not in imbalance.STRATEGIES:
+        errors.append({"column": "imbalance", "reason": f"strategy must be one of {list(imbalance.STRATEGIES)}"})
+    else:
+        plan["imbalance"] = {"strategy": choice.get("strategy") or "auto", "threshold": bool(choice.get("threshold"))}
+        if problem != "classification" and plan["imbalance"] != {"strategy": "auto", "threshold": False}:
+            errors.append({"column": "imbalance", "reason": "imbalance handling is only for classification"})
+        elif plan["imbalance"]["threshold"] and not _binary(state):
+            errors.append({"column": "imbalance", "reason": "the decision threshold works for two classes only"})
     HP.check_plan(plan, "tabular", problem, {k: a.label for k, a in ALGORITHMS.items()}, errors)
     remote_plan.validate_where(state, plan, lambda k: k in ALGORITHMS, "these models", errors,
                                allowed=("cpu", "local", "kaggle"))

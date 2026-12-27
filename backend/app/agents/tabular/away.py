@@ -83,7 +83,7 @@ class Away:
         if self.make_spec is not None:
             return self.make_spec(models)
         return search.make_spec(self.data, self.state.approved, models, self.metric, self.plan["cv_folds"],
-                                self.budget, self.plan.get("hyperparams") or {})
+                                self.budget, self.plan.get("hyperparams") or {}, self.plan.get("imbalance"))
 
     def write(self, folder: Path, spec: dict) -> None:
         if self.write_fn is not None:

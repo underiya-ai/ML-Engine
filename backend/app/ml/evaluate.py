@@ -8,6 +8,7 @@ import joblib
 import numpy as np
 from sklearn.inspection import permutation_importance
 
+from app.ml import imbalance
 from app.ml import metrics as M
 from app.ml.inference import input_schema, library_versions
 from app.ml.models import ALGORITHMS
@@ -28,7 +29,16 @@ def final_fit(trainer, algorithm: str, params: dict):
                   "clusters": len([k for k in sizes if k != "-1"]), "cluster_sizes": sizes}
         return pipe, report
     pipe.fit(data.X_train, data.y_train)
-    return pipe, M.holdout_report(data.problem_type, pipe, data.X_test, data.y_test, data.classes)
+    chosen = None
+    if (getattr(trainer.plan, "imbalance", None) or {}).get("threshold"):
+        # the cut-off is chosen on cross-validated predictions of the training split, never on the holdout
+        chosen = imbalance.tune_threshold(trainer, algorithm, params)
+        if chosen and chosen["tuned"]:
+            pipe = imbalance.ThresholdModel(pipe, chosen["threshold"])
+    report = M.holdout_report(data.problem_type, pipe, data.X_test, data.y_test, data.classes)
+    if chosen:
+        report["threshold"] = chosen
+    return pipe, report
 
 
 def importance(pipe, data, metric: str) -> list[dict]:

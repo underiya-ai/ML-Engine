@@ -13,6 +13,7 @@ import { VisionFindings } from "./visionFindings";
 import { UseAsApiButton } from "./modelApi";
 import NotebookButton from "./NotebookButton";
 import { FitBadge, FitCheckCard, FixOfCard } from "./fitCheck";
+import { ImbalanceChoice, PerClass } from "./imbalance";
 
 // Phase 5: the training approval (the user picks the models), the live training panel and the results.
 // Every number shown here comes from the server (model_candidates / workflow events); nothing is estimated in the UI.
@@ -106,8 +107,11 @@ export function TrainingEditor({ payload, decide, footer }) {
   const [features, setFeatures] = useState(() => new Set(payload.features || []));
   const [exclude, setExclude] = useState(() => new Set(payload.exclude_columns || []));
   const choice = useRemoteChoice(payload, models);
+  const noImbalance = { strategy: "auto", threshold: false };
+  const [imb, setImb] = useState(() => payload.imbalance || noImbalance);
 
   useEffect(() => {
+    setImb(payload.imbalance || noImbalance);
     setModels(new Set(payload.models || []));
     setMetric(payload.metric);
     setBudget(payload.budget_minutes);
@@ -130,6 +134,8 @@ export function TrainingEditor({ payload, decide, footer }) {
   if (Number(folds) !== payload.cv_folds) edits.cv_folds = Number(folds);
   if (!sameSet(features, payload.features || [])) edits.features = [...features];
   if (!sameSet(exclude, payload.exclude_columns || [])) edits.exclude_columns = [...exclude];
+  const proposedImb = payload.imbalance || noImbalance;
+  if (imb.strategy !== proposedImb.strategy || !!imb.threshold !== !!proposedImb.threshold) edits.imbalance = imb;
   Object.assign(edits, withHyperparams({}, hp, models));
   if (choice.away.length) Object.assign(edits, choice.plan);
   const changed = Object.keys(edits).filter((k) => k !== "remote_consent");
@@ -293,6 +299,8 @@ export function TrainingEditor({ payload, decide, footer }) {
           </div>
         </>
       )}
+
+      <ImbalanceChoice info={payload.imbalance_info} value={imb} onChange={setImb} />
 
       {payload.columns?.length > 0 && (
         <details className="mt-3">
@@ -811,6 +819,7 @@ function HoldoutMetrics({ metrics }) {
           </div>
         </>
       )}
+      <PerClass metrics={metrics} />
       {res && (
         <p className="muted text-sm">
           Residuals (actual − predicted): mean {res.mean.toFixed(3)}, std {res.std.toFixed(3)}, 95% of errors within ±{res.p95_abs.toFixed(3)}.

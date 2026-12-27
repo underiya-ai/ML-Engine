@@ -45,7 +45,7 @@ def _plain(value):
 
 
 def make_spec(data, approved: dict, models: list[str], metric: str, folds: int, budget_seconds: float,
-              hyperparams: dict | None) -> dict:
+              hyperparams: dict | None, imbalance: dict | None = None) -> dict:
     return {
         "version": SPEC_VERSION, "agent": "tabular", "problem_type": data.problem_type,
         "classes": [_plain(c) for c in data.classes] if data.classes else None,
@@ -54,7 +54,8 @@ def make_spec(data, approved: dict, models: list[str], metric: str, folds: int, 
         "approved": {k: approved.get(k) for k in APPROVED_KEYS if approved.get(k) is not None},
         "plan": {"models": list(models), "metric": metric, "folds": int(folds),
                  "budget_seconds": float(budget_seconds),
-                 "hyperparams": {m: (hyperparams or {}).get(m) or {} for m in models}},
+                 "hyperparams": {m: (hyperparams or {}).get(m) or {} for m in models},
+                 "imbalance": dict(imbalance or {})},
         "rows": int(len(data.X_train)),
     }
 
@@ -102,7 +103,7 @@ def run(folder: Path, n_jobs: int, on_event, on_result, should_stop) -> list[dic
     spec, data, pre = load_inputs(folder)
     plan = spec["plan"]
     trainer = Trainer(data, pre, TrainingPlan(plan["models"], plan["metric"], plan["folds"], plan["budget_seconds"],
-                                              plan["hyperparams"]), n_jobs,
+                                              plan["hyperparams"], plan.get("imbalance") or {}), n_jobs,
                       on_event=on_event, on_result=lambda r: on_result(result_dict(r)), should_stop=should_stop)
     return [result_dict(r) for r in trainer.run().values()]
 

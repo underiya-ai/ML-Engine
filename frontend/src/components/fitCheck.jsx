@@ -13,6 +13,7 @@ const VERDICT = {
   overfitting: { tone: "amber", icon: "▲", label: "Overfitting" },
   underfitting: { tone: "amber", icon: "▲", label: "Underfitting" },
   good: { tone: "aqua", icon: "✔", label: "Good fit" },
+  ignores_small_class: { tone: "amber", icon: "▲", label: "Ignores the rare class" },
   baseline: { tone: "neutral", icon: "ℹ", label: "Baseline" },
   not_measurable: { tone: "neutral", icon: "ℹ", label: "Not measurable" },
   unknown: { tone: "neutral", icon: "ℹ", label: "Unknown" },
@@ -202,7 +203,7 @@ export function FitCheckCard({ runId, model, isBest }) {
           <BulletList items={fit.advice} />
         </>
       )}
-      {(fit.fix === "overfitting" || fit.fix === "underfitting") && runId && <FixButton runId={runId} model={model} />}
+      {fit.fix && runId && <FixButton runId={runId} model={model} />}
       {isBest && fit.curve && (
         <>
           <h3>Learning curve</h3>
